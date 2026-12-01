@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes, syncBuiltinESMExports } from 'node:module'
 import type { Duplex } from 'node:stream'
 import type { LoopbackInterface } from '@orkestrel/test/server'
-import type { RecorderInterface } from '@orkestrel/test'
+import type { MatrixCase, MatrixSubject, RecorderInterface, StateScenario } from '@orkestrel/test'
 import type { RandomFunction } from '@orkestrel/contract'
 import type { DispatcherInterface } from '@orkestrel/router'
 import type {
@@ -13,7 +13,9 @@ import type {
 	MiddlewareHandler,
 	NextFunction,
 	RangeSpec,
+	RequestLine,
 	ServerInterface,
+	ServerStatus,
 	SignerInterface,
 	SSEMessage,
 	TokenSecret,
@@ -30,8 +32,11 @@ import net from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { queryObjects } from 'node:v8'
 import {
+	buildMatrixSubjects,
 	createRecorder,
+	filterMatrixDistinct,
 	readProperty,
+	requireValue,
 	resolveRoot,
 	waitForAbort,
 	waitForCondition,
@@ -39,7 +44,13 @@ import {
 	waitForEvent,
 } from '@orkestrel/test'
 import { createLoopback } from '@orkestrel/test/server'
-import { HTTPError } from '@src/server'
+import {
+	buildErrorResponse,
+	createServer,
+	createStream,
+	HTTPError,
+	isServerError,
+} from '@src/server'
 
 /** Holds the mutable observation owned by one test invocation. */
 export class ServerObservation<T> {
@@ -3257,4 +3268,1160 @@ export async function recordSignerCrypto<T>(
 		Reflect.set(crypto, name, original)
 		syncBuiltinESMExports()
 	}
+}
+
+// ── Test-only decision & transition matrix helpers ────────────────────────────
+
+/** Names every lifecycle event modeled in `tests/fixtures/matrices/server-lifecycle.md`. */
+export type ServerLifecycleEvent =
+	| 'start'
+	| 'listen_ok'
+	| 'listen_fail'
+	| 'stop'
+	| 'drain_done'
+	| 'destroy'
+
+/** Lists the declared `ServerStatus` states in `server-lifecycle.md`. */
+export const SERVER_LIFECYCLE_STATES: readonly ServerStatus[] = Object.freeze([
+	'idle',
+	'starting',
+	'listening',
+	'stopping',
+	'stopped',
+])
+
+/** Lists the declared lifecycle events in `server-lifecycle.md`. */
+export const SERVER_LIFECYCLE_EVENTS: readonly ServerLifecycleEvent[] = Object.freeze([
+	'start',
+	'listen_ok',
+	'listen_fail',
+	'stop',
+	'drain_done',
+	'destroy',
+])
+
+/** Builds the Cartesian `(from, event)` subjects for `server-lifecycle.md`. */
+export function buildServerLifecycleSubjects(): readonly MatrixSubject[] {
+	return buildMatrixSubjects({
+		from: SERVER_LIFECYCLE_STATES,
+		event: SERVER_LIFECYCLE_EVENTS,
+	})
+}
+
+/** Holds the live server and active async handles for one `server-lifecycle` scenario. */
+export interface ServerLifecycleContext {
+	readonly server: ServerInterface<undefined>
+	readonly requests: Request[]
+	readonly gate: PromiseWithResolvers<void>
+	starting: Promise<number> | undefined
+	stopping: Promise<void> | undefined
+}
+
+/** Creates a fresh `ServerLifecycleContext` backed by a real `Server`. */
+export function createServerLifecycleContext(): ServerLifecycleContext {
+	const requests: Request[] = []
+	const gate = Promise.withResolvers<void>()
+	const dispatcher = createSeamDispatcher<undefined>(
+		requests,
+		gate.promise.then(() => undefined),
+	)
+	const server = createServer({
+		dispatcher,
+		state: () => undefined,
+		host: '127.0.0.1',
+		drain: 500,
+	})
+	return { server, requests, gate, starting: undefined, stopping: undefined }
+}
+
+/** Drives one real `ServerLifecycleEvent` against `context` and records its observed outcome. */
+export async function stepServerLifecycle(
+	context: ServerLifecycleContext,
+	event: ServerLifecycleEvent,
+): Promise<string> {
+	const { server } = context
+	switch (event) {
+		case 'start': {
+			try {
+				const pending = server.start()
+				context.starting = pending
+				return 'accepts'
+			} catch (error) {
+				return isServerError(error) && error.code === 'STATUS' ? 'rejects_status' : 'unexpected'
+			}
+		}
+		case 'listen_ok': {
+			if (server.status !== 'starting' || context.starting === undefined) {
+				return 'ignored'
+			}
+			await context.starting
+			return 'binds'
+		}
+		case 'listen_fail': {
+			if (server.status !== 'starting' || context.starting === undefined) {
+				return 'ignored'
+			}
+			const failed = await context.starting.then(
+				() => false,
+				() => true,
+			)
+			return failed ? 'resets' : 'unexpected'
+		}
+		case 'stop': {
+			const previous = context.stopping
+			const active = server.stop()
+			if (previous !== undefined && active === previous) return 'joins_stop'
+			if (server.status === 'stopping') {
+				context.stopping = active
+				return 'drains'
+			}
+			await active
+			return 'noop'
+		}
+		case 'drain_done': {
+			if (server.status !== 'stopping' || context.stopping === undefined) {
+				return 'ignored'
+			}
+			context.gate.resolve()
+			await context.stopping
+			context.stopping = undefined
+			return 'closes'
+		}
+		case 'destroy': {
+			const before = server.status
+			await server.destroy()
+			await context.starting?.catch(() => undefined)
+			context.gate.resolve()
+			await context.stopping?.catch(() => undefined)
+			context.stopping = undefined
+			return before === 'stopped' ? 'noop' : 'tears_down'
+		}
+	}
+}
+
+/** Drives real `Server` instances to collect observed `MatrixCase` records for `server-lifecycle.md`. */
+export async function buildServerLifecycleCases(): Promise<readonly MatrixCase[]> {
+	const cases: MatrixCase[] = []
+
+	// 1. idle -> start -> starting -> listen_ok -> listening -> stop -> stopping -> drain_done -> stopped -> start
+	{
+		const context = createServerLifecycleContext()
+		try {
+			cases.push({
+				label: 'idle + stop',
+				subject: { from: context.server.status, event: 'stop' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'stop'),
+					to: context.server.status,
+				},
+			})
+			cases.push({
+				label: 'idle + listen_ok',
+				subject: { from: context.server.status, event: 'listen_ok' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'listen_ok'),
+					to: context.server.status,
+				},
+			})
+			cases.push({
+				label: 'idle + listen_fail',
+				subject: { from: context.server.status, event: 'listen_fail' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'listen_fail'),
+					to: context.server.status,
+				},
+			})
+			cases.push({
+				label: 'idle + drain_done',
+				subject: { from: context.server.status, event: 'drain_done' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'drain_done'),
+					to: context.server.status,
+				},
+			})
+			cases.push({
+				label: 'idle + start',
+				subject: { from: context.server.status, event: 'start' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'start'),
+					to: context.server.status,
+				},
+			})
+			const rejectedStart = await context.server.start().catch((error: unknown) => error)
+			cases.push({
+				label: 'starting + start',
+				subject: { from: context.server.status, event: 'start' },
+				observed: {
+					outcome:
+						isServerError(rejectedStart) && rejectedStart.code === 'STATUS'
+							? 'rejects_status'
+							: 'unexpected',
+					to: context.server.status,
+				},
+			})
+			cases.push({
+				label: 'starting + stop',
+				subject: { from: context.server.status, event: 'stop' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'stop'),
+					to: context.server.status,
+				},
+			})
+			cases.push({
+				label: 'starting + drain_done',
+				subject: { from: context.server.status, event: 'drain_done' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'drain_done'),
+					to: context.server.status,
+				},
+			})
+			cases.push({
+				label: 'starting + listen_ok',
+				subject: { from: context.server.status, event: 'listen_ok' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'listen_ok'),
+					to: context.server.status,
+				},
+			})
+			const port = requireValue(context.server.port, 'listening server exposes port')
+			const rejectedListening = await context.server.start().catch((error: unknown) => error)
+			cases.push({
+				label: 'listening + start',
+				subject: { from: context.server.status, event: 'start' },
+				observed: {
+					outcome:
+						isServerError(rejectedListening) && rejectedListening.code === 'STATUS'
+							? 'rejects_status'
+							: 'unexpected',
+					to: context.server.status,
+				},
+			})
+			cases.push({
+				label: 'listening + listen_ok',
+				subject: { from: context.server.status, event: 'listen_ok' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'listen_ok'),
+					to: context.server.status,
+				},
+			})
+			cases.push({
+				label: 'listening + listen_fail',
+				subject: { from: context.server.status, event: 'listen_fail' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'listen_fail'),
+					to: context.server.status,
+				},
+			})
+			cases.push({
+				label: 'listening + drain_done',
+				subject: { from: context.server.status, event: 'drain_done' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'drain_done'),
+					to: context.server.status,
+				},
+			})
+			// Hold an in-flight request so stopping stays in 'stopping' until gate resolves.
+			const inflight = fetch(`http://127.0.0.1:${port}/gate`)
+			await waitForCondition('gate route entered', () => context.requests.length > 0)
+			cases.push({
+				label: 'listening + stop',
+				subject: { from: context.server.status, event: 'stop' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'stop'),
+					to: context.server.status,
+				},
+			})
+			const rejectedStopping = await context.server.start().catch((error: unknown) => error)
+			cases.push({
+				label: 'stopping + start',
+				subject: { from: context.server.status, event: 'start' },
+				observed: {
+					outcome:
+						isServerError(rejectedStopping) && rejectedStopping.code === 'STATUS'
+							? 'rejects_status'
+							: 'unexpected',
+					to: context.server.status,
+				},
+			})
+			cases.push({
+				label: 'stopping + stop',
+				subject: { from: context.server.status, event: 'stop' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'stop'),
+					to: context.server.status,
+				},
+			})
+			cases.push({
+				label: 'stopping + listen_ok',
+				subject: { from: context.server.status, event: 'listen_ok' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'listen_ok'),
+					to: context.server.status,
+				},
+			})
+			cases.push({
+				label: 'stopping + listen_fail',
+				subject: { from: context.server.status, event: 'listen_fail' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'listen_fail'),
+					to: context.server.status,
+				},
+			})
+			cases.push({
+				label: 'stopping + drain_done',
+				subject: { from: context.server.status, event: 'drain_done' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'drain_done'),
+					to: context.server.status,
+				},
+			})
+			await inflight
+			cases.push({
+				label: 'stopped + stop',
+				subject: { from: context.server.status, event: 'stop' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'stop'),
+					to: context.server.status,
+				},
+			})
+			cases.push({
+				label: 'stopped + listen_ok',
+				subject: { from: context.server.status, event: 'listen_ok' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'listen_ok'),
+					to: context.server.status,
+				},
+			})
+			cases.push({
+				label: 'stopped + listen_fail',
+				subject: { from: context.server.status, event: 'listen_fail' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'listen_fail'),
+					to: context.server.status,
+				},
+			})
+			cases.push({
+				label: 'stopped + drain_done',
+				subject: { from: context.server.status, event: 'drain_done' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'drain_done'),
+					to: context.server.status,
+				},
+			})
+			cases.push({
+				label: 'stopped + destroy',
+				subject: { from: context.server.status, event: 'destroy' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'destroy'),
+					to: context.server.status,
+				},
+			})
+			cases.push({
+				label: 'stopped + start',
+				subject: { from: context.server.status, event: 'start' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'start'),
+					to: context.server.status,
+				},
+			})
+		} finally {
+			await context.server.destroy()
+			await context.starting?.catch(() => undefined)
+		}
+	}
+
+	// 2. idle + destroy, starting + listen_fail -> idle
+	{
+		const context = createServerLifecycleContext()
+		try {
+			cases.push({
+				label: 'idle + destroy',
+				subject: { from: context.server.status, event: 'destroy' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'destroy'),
+					to: context.server.status,
+				},
+			})
+		} finally {
+			await context.server.destroy()
+		}
+	}
+	{
+		const context = createServerLifecycleContext()
+		try {
+			const cancelled = AbortSignal.abort(new Error('aborted bind'))
+			context.starting = context.server.start(cancelled)
+			cases.push({
+				label: 'starting + listen_fail',
+				subject: { from: context.server.status, event: 'listen_fail' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'listen_fail'),
+					to: context.server.status,
+				},
+			})
+		} finally {
+			await context.server.destroy()
+		}
+	}
+
+	// 3. starting + destroy, listening + destroy, stopping + destroy
+	{
+		const context = createServerLifecycleContext()
+		try {
+			context.starting = context.server.start()
+			cases.push({
+				label: 'starting + destroy',
+				subject: { from: context.server.status, event: 'destroy' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'destroy'),
+					to: context.server.status,
+				},
+			})
+		} finally {
+			await context.server.destroy()
+		}
+	}
+	{
+		const context = createServerLifecycleContext()
+		try {
+			await context.server.start()
+			cases.push({
+				label: 'listening + destroy',
+				subject: { from: context.server.status, event: 'destroy' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'destroy'),
+					to: context.server.status,
+				},
+			})
+		} finally {
+			await context.server.destroy()
+		}
+	}
+	{
+		const context = createServerLifecycleContext()
+		try {
+			const port = await context.server.start()
+			const inflight = fetch(`http://127.0.0.1:${port}/gate`).catch(() => undefined)
+			await waitForCondition('gate route entered before destroy', () => context.requests.length > 0)
+			context.stopping = context.server.stop()
+			cases.push({
+				label: 'stopping + destroy',
+				subject: { from: context.server.status, event: 'destroy' },
+				observed: {
+					outcome: await stepServerLifecycle(context, 'destroy'),
+					to: context.server.status,
+				},
+			})
+			await inflight
+		} finally {
+			await context.server.destroy()
+		}
+	}
+
+	return filterMatrixDistinct(cases)
+}
+
+/** Arranges a real `ServerLifecycleContext` into `state` before applying an event. */
+export async function arrangeServerLifecycle(
+	context: ServerLifecycleContext,
+	state: ServerStatus,
+): Promise<void> {
+	switch (state) {
+		case 'idle':
+			return
+		case 'starting':
+			context.starting = context.server.start()
+			return
+		case 'listening':
+			await context.server.start()
+			return
+		case 'stopping': {
+			const port = await context.server.start()
+			void fetch(`http://127.0.0.1:${port}/gate`).catch(() => undefined)
+			await waitForCondition('gate route entered for stopping', () => context.requests.length > 0)
+			context.stopping = context.server.stop()
+			return
+		}
+		case 'stopped':
+			await context.server.start()
+			await context.server.stop()
+			return
+	}
+}
+
+/** Arranges a `ServerLifecycleContext` into `starting` with an already-aborted signal. */
+export function arrangeAbortedStartup(context: ServerLifecycleContext): void {
+	context.starting = context.server.start(AbortSignal.abort(new Error('aborted')))
+}
+
+/** Arranges a `ServerLifecycleContext` into `listening` with an active `/gate` request in flight. */
+export async function arrangeListeningGate(context: ServerLifecycleContext): Promise<void> {
+	const port = await context.server.start()
+	void fetch(`http://127.0.0.1:${port}/gate`).catch(() => undefined)
+	await waitForCondition(
+		'gate route entered before listening stop',
+		() => context.requests.length > 0,
+	)
+}
+
+/** Builds `StateScenario` rows verifying `server-lifecycle.md` through `executeScenarios`. */
+export function buildServerLifecycleScenarios(): ReadonlyArray<
+	StateScenario<ServerStatus, ServerLifecycleEvent, ServerLifecycleContext>
+> {
+	const transitions: ReadonlyArray<{
+		readonly name: string
+		readonly from: ServerStatus
+		readonly event: ServerLifecycleEvent
+		readonly to: ServerStatus
+		readonly setup?: (context: ServerLifecycleContext) => Promise<void> | void
+	}> = [
+		{ name: 'idle + start -> starting', from: 'idle', event: 'start', to: 'starting' },
+		{ name: 'idle + stop -> idle', from: 'idle', event: 'stop', to: 'idle' },
+		{ name: 'idle + destroy -> stopped', from: 'idle', event: 'destroy', to: 'stopped' },
+		{
+			name: 'starting + listen_ok -> listening',
+			from: 'starting',
+			event: 'listen_ok',
+			to: 'listening',
+		},
+		{
+			name: 'starting + listen_fail -> idle',
+			from: 'starting',
+			event: 'listen_fail',
+			to: 'idle',
+			setup: arrangeAbortedStartup,
+		},
+		{ name: 'starting + stop -> starting', from: 'starting', event: 'stop', to: 'starting' },
+		{ name: 'starting + destroy -> stopped', from: 'starting', event: 'destroy', to: 'stopped' },
+		{
+			name: 'listening + stop -> stopping',
+			from: 'listening',
+			event: 'stop',
+			to: 'stopping',
+			setup: arrangeListeningGate,
+		},
+		{ name: 'listening + destroy -> stopped', from: 'listening', event: 'destroy', to: 'stopped' },
+		{
+			name: 'stopping + stop -> stopping',
+			from: 'stopping',
+			event: 'stop',
+			to: 'stopping',
+		},
+		{
+			name: 'stopping + drain_done -> stopped',
+			from: 'stopping',
+			event: 'drain_done',
+			to: 'stopped',
+		},
+		{ name: 'stopping + destroy -> stopped', from: 'stopping', event: 'destroy', to: 'stopped' },
+		{ name: 'stopped + start -> starting', from: 'stopped', event: 'start', to: 'starting' },
+		{ name: 'stopped + stop -> stopped', from: 'stopped', event: 'stop', to: 'stopped' },
+		{ name: 'stopped + destroy -> stopped', from: 'stopped', event: 'destroy', to: 'stopped' },
+	]
+	return transitions.map((entry) => ({
+		transition: { name: entry.name, from: entry.from, event: entry.event, to: entry.to },
+		arrange: async (context, state) => {
+			if (entry.setup !== undefined) {
+				await entry.setup(context)
+				return
+			}
+			await arrangeServerLifecycle(context, state)
+		},
+		act: async (context, event) => {
+			await stepServerLifecycle(context, event)
+		},
+		assert: (context, state) => {
+			if (context.server.status !== state) {
+				throw new Error(`expected status '${state}', got '${context.server.status}'`)
+			}
+		},
+	}))
+}
+
+/** Lists the declared boundary phases in `server-boundary.md`. */
+export const SERVER_BOUNDARY_PHASES: readonly string[] = Object.freeze(['inner', 'outer'])
+
+/** Lists the declared boundary fault classes in `server-boundary.md`. */
+export const SERVER_BOUNDARY_FAULTS: readonly string[] = Object.freeze([
+	'httperror-null-body',
+	'httperror-admitted',
+	'httperror-invalid',
+	'error',
+	'primitive',
+])
+
+/** Lists the declared `expose` flags in `server-boundary.md`. */
+export const SERVER_BOUNDARY_EXPOSES: readonly boolean[] = Object.freeze([false, true])
+
+/** Lists the declared `disconnected` flags in `server-boundary.md`. */
+export const SERVER_BOUNDARY_DISCONNECTED: readonly boolean[] = Object.freeze([false, true])
+
+/** Builds the Cartesian subjects for `server-boundary.md`. */
+export function buildServerBoundarySubjects(): readonly MatrixSubject[] {
+	return buildMatrixSubjects({
+		phase: SERVER_BOUNDARY_PHASES,
+		fault: SERVER_BOUNDARY_FAULTS,
+		expose: SERVER_BOUNDARY_EXPOSES,
+		disconnected: SERVER_BOUNDARY_DISCONNECTED,
+	})
+}
+
+/** Drives real `Server` boundaries to collect `MatrixCase` observations for `server-boundary.md`. */
+export async function buildServerBoundaryCases(): Promise<readonly MatrixCase[]> {
+	const cases: MatrixCase[] = []
+
+	// Inner phase: malformed Host header before Request construction.
+	{
+		const reports = createRecorder<readonly [unknown, RequestLine | undefined]>()
+		const errors = createRecorder<readonly [unknown, RequestLine | undefined]>()
+		const server = createServer({
+			dispatcher: createPingDispatcher(),
+			state: () => undefined,
+			host: '127.0.0.1',
+			report: reports.handler,
+		})
+		server.emitter.on('error', errors.handler)
+		try {
+			const port = await server.start()
+			const raw = await rawRequest(port, BOUNDARY_REFUSED_REQUEST)
+			const status = raw.startsWith('HTTP/1.1 400') ? 400 : 0
+			const body = raw.includes('invalid request') ? 'invalid-request' : 'other'
+			cases.push({
+				label: 'inner malformed request',
+				subject: { phase: 'inner', fault: 'error', expose: false, disconnected: false },
+				observed: {
+					status,
+					body,
+					reported: reports.count > 0 || errors.count > 0 ? 'yes' : 'no',
+					requestline: 'na',
+				},
+			})
+		} finally {
+			await server.destroy()
+		}
+	}
+
+	// Outer phase: connected faults across expose false and true.
+	for (const expose of SERVER_BOUNDARY_EXPOSES) {
+		const entered: string[] = []
+		const reports = createRecorder<readonly [unknown, RequestLine | undefined]>()
+		const errors = createRecorder<readonly [unknown, RequestLine | undefined]>()
+		const server = createServer({
+			dispatcher: createBoundaryDispatcher(entered),
+			state: () => undefined,
+			host: '127.0.0.1',
+			expose,
+			report: reports.handler,
+		})
+		server.emitter.on('error', errors.handler)
+		try {
+			const port = await server.start()
+
+			// httperror-null-body (204)
+			const before204 = reports.count
+			const reply204 = await readBoundaryReply(port, '/throw/204')
+			cases.push({
+				label: `outer httperror-null-body expose=${String(expose)}`,
+				subject: {
+					phase: 'outer',
+					fault: 'httperror-null-body',
+					expose,
+					disconnected: false,
+				},
+				observed: {
+					status: reply204.status === 204 ? 'carried' : String(reply204.status),
+					body: reply204.body === '' ? 'empty' : 'nonempty',
+					reported: reports.count > before204 ? 'yes' : 'no',
+					requestline: 'na',
+				},
+			})
+
+			// httperror-admitted (418)
+			const before418 = reports.count
+			const reply418 = await readBoundaryReply(port, '/f3/2')
+			cases.push({
+				label: `outer httperror-admitted expose=${String(expose)}`,
+				subject: {
+					phase: 'outer',
+					fault: 'httperror-admitted',
+					expose,
+					disconnected: false,
+				},
+				observed: {
+					status: reply418.status === 418 ? 'carried' : String(reply418.status),
+					body: reply418.body === 'teapot' ? 'error-message' : 'other',
+					reported: reports.count > before418 ? 'yes' : 'no',
+					requestline: 'na',
+				},
+			})
+
+			// httperror-invalid (600)
+			const before600 = reports.count
+			const reply600 = await readBoundaryReply(port, '/throw/600')
+			cases.push({
+				label: `outer httperror-invalid expose=${String(expose)} disconnected=false`,
+				subject: {
+					phase: 'outer',
+					fault: 'httperror-invalid',
+					expose,
+					disconnected: false,
+				},
+				observed: {
+					status: reply600.status ?? 0,
+					body: reply600.body === BOUNDARY_MESSAGE ? 'error-message' : 'hidden',
+					reported: reports.count > before600 ? 'yes' : 'no',
+					requestline: reports.calls.at(-1)?.[1] !== undefined ? 'present' : 'absent',
+				},
+			})
+
+			// error
+			const beforeErr = reports.count
+			const replyErr = await readBoundaryReply(port, '/f3/0')
+			cases.push({
+				label: `outer error expose=${String(expose)} disconnected=false`,
+				subject: {
+					phase: 'outer',
+					fault: 'error',
+					expose,
+					disconnected: false,
+				},
+				observed: {
+					status: replyErr.status ?? 0,
+					body: replyErr.body === 'secret detail' ? 'error-message' : 'hidden',
+					reported: reports.count > beforeErr ? 'yes' : 'no',
+					requestline: reports.calls.at(-1)?.[1] !== undefined ? 'present' : 'absent',
+				},
+			})
+
+			// primitive
+			const beforePrim = reports.count
+			const replyPrim = await readBoundaryReply(port, '/f3/1')
+			cases.push({
+				label: `outer primitive expose=${String(expose)} disconnected=false`,
+				subject: {
+					phase: 'outer',
+					fault: 'primitive',
+					expose,
+					disconnected: false,
+				},
+				observed: {
+					status: replyPrim.status ?? 0,
+					body: replyPrim.body === BOUNDARY_HIDDEN ? 'hidden' : 'other',
+					reported: reports.count > beforePrim ? 'yes' : 'no',
+					requestline: reports.calls.at(-1)?.[1] !== undefined ? 'present' : 'absent',
+				},
+			})
+		} finally {
+			await server.destroy()
+		}
+	}
+
+	// Outer phase: disconnected peer fault (throw after peer disconnect).
+	for (const [fault, path] of [
+		['httperror-invalid', '/disc-invalid'],
+		['error', '/disc-error'],
+		['primitive', '/disc-primitive'],
+	] as const) {
+		for (const expose of SERVER_BOUNDARY_EXPOSES) {
+			const reports = createRecorder<readonly [unknown, RequestLine | undefined]>()
+			const errors = createRecorder<readonly [unknown, RequestLine | undefined]>()
+			const entered: string[] = []
+			const thrown =
+				fault === 'httperror-invalid'
+					? new HTTPError(600, BOUNDARY_MESSAGE)
+					: fault === 'error'
+						? new Error('secret detail')
+						: 'thrown string'
+			const dispatcher = createDispatcher<undefined>()
+			dispatcher.add({
+				method: 'GET',
+				path,
+				handler: async (request) => {
+					entered.push(path)
+					await waitForAbort(request.signal)
+					throw thrown
+				},
+			})
+			dispatcher.add({ method: 'GET', path: '/ping', handler: () => new Response('pong') })
+			const server = createServer({
+				dispatcher,
+				state: () => undefined,
+				host: '127.0.0.1',
+				expose,
+				report: reports.handler,
+			})
+			server.emitter.on('error', errors.handler)
+			try {
+				const port = await server.start()
+				await abandonBoundaryRequest(port, path, entered)
+				const control = await readBoundaryReply(port, '/ping')
+				if (control.body !== 'pong') throw new Error('expected /ping after abandoned fault')
+				const rendered = buildErrorResponse(thrown, expose)
+				const text = await rendered.text()
+				cases.push({
+					label: `outer ${fault} expose=${String(expose)} disconnected=true`,
+					subject: { phase: 'outer', fault, expose, disconnected: true },
+					observed: {
+						status: rendered.status,
+						body: text === BOUNDARY_HIDDEN ? 'hidden' : 'error-message',
+						reported: reports.count > 0 || errors.count > 0 ? 'yes' : 'no',
+						requestline: 'na',
+					},
+				})
+			} finally {
+				await server.destroy()
+			}
+		}
+	}
+
+	return filterMatrixDistinct(cases)
+}
+
+/** Names every state modeled in `tests/fixtures/matrices/stream-lifecycle.md`. */
+export type StreamLifecycleState = 'open_ready' | 'open_pressured' | 'closed'
+
+/** Names every event modeled in `tests/fixtures/matrices/stream-lifecycle.md`. */
+export type StreamLifecycleEvent = 'write' | 'pull' | 'comment' | 'drain' | 'end' | 'cancel'
+
+/** Lists the declared states in `stream-lifecycle.md`. */
+export const STREAM_LIFECYCLE_STATES: readonly StreamLifecycleState[] = Object.freeze([
+	'open_ready',
+	'open_pressured',
+	'closed',
+])
+
+/** Lists the declared events in `stream-lifecycle.md`. */
+export const STREAM_LIFECYCLE_EVENTS: readonly StreamLifecycleEvent[] = Object.freeze([
+	'write',
+	'pull',
+	'comment',
+	'drain',
+	'end',
+	'cancel',
+])
+
+/** Lists the `has_room` guard subjects for `stream-lifecycle.md`. */
+export const STREAM_LIFECYCLE_GUARDS: readonly MatrixSubject[] = buildMatrixSubjects({
+	has_room: [true, false],
+})
+
+/** Builds the Cartesian subjects for `stream-lifecycle.md`. */
+export function buildStreamLifecycleSubjects(): readonly MatrixSubject[] {
+	return buildMatrixSubjects({
+		from: STREAM_LIFECYCLE_STATES,
+		event: STREAM_LIFECYCLE_EVENTS,
+		has_room: [true, false],
+	})
+}
+
+/** Holds one live `Stream` and its consumer reader for `stream-lifecycle` execution. */
+export interface StreamLifecycleContext {
+	readonly stream: ReturnType<typeof createStream>
+	readonly reader: ReadableStreamDefaultReader<Uint8Array>
+	ready: boolean
+	parkedDrain: Promise<void> | undefined
+}
+
+/** Creates a fresh `StreamLifecycleContext` (starts `open_pressured` from opening comment). */
+export function createStreamLifecycleContext(): StreamLifecycleContext {
+	const stream = createStream()
+	const reader = requireValue(stream.response.body, 'stream carries a readable body').getReader()
+	return { stream, reader, ready: false, parkedDrain: undefined }
+}
+
+/** Reads the current `StreamLifecycleState` from a `StreamLifecycleContext`. */
+export function readStreamLifecycleState(context: StreamLifecycleContext): StreamLifecycleState {
+	if (context.stream.closed) return 'closed'
+	return context.ready ? 'open_ready' : 'open_pressured'
+}
+
+/** Drives real `Stream` instances to collect `MatrixCase` observations for `stream-lifecycle.md`. */
+export async function buildStreamLifecycleCases(): Promise<readonly MatrixCase[]> {
+	const cases: MatrixCase[] = []
+
+	// open_pressured: comment, write, drain, pull(true -> open_ready)
+	{
+		const context = createStreamLifecycleContext()
+		context.stream.comment('ping')
+		cases.push({
+			label: 'open_pressured + comment',
+			subject: { from: 'open_pressured', event: 'comment', has_room: false },
+			observed: { outcome: 'enqueued', to: readStreamLifecycleState(context) },
+		})
+		const wrotePressured = context.stream.write({ data: 'a' })
+		cases.push({
+			label: 'open_pressured + write',
+			subject: { from: 'open_pressured', event: 'write', has_room: false },
+			observed: {
+				outcome: wrotePressured ? 'enqueued_ready' : 'enqueued_full',
+				to: readStreamLifecycleState(context),
+			},
+		})
+		const drained = new ServerObservation(false)
+		context.parkedDrain = context.stream.drain().then(() => {
+			drained.value = true
+		})
+		await Promise.resolve()
+		cases.push({
+			label: 'open_pressured + drain',
+			subject: { from: 'open_pressured', event: 'drain', has_room: false },
+			observed: {
+				outcome: drained.value ? 'resolves' : 'parks',
+				to: readStreamLifecycleState(context),
+			},
+		})
+		// Reading the first two chunks keeps queue non-empty -> still pressured.
+		await context.reader.read()
+		await Promise.resolve()
+		cases.push({
+			label: 'open_pressured + pull (no room)',
+			subject: { from: 'open_pressured', event: 'pull', has_room: false },
+			observed: {
+				outcome: drained.value ? 'wakes_drained' : 'stays_parked',
+				to: readStreamLifecycleState(context),
+			},
+		})
+		// Drain remaining queued items so desiredSize becomes positive.
+		await context.reader.read()
+		await context.reader.read()
+		await context.parkedDrain
+		context.ready = true
+		cases.push({
+			label: 'open_pressured + pull (has room)',
+			subject: { from: 'open_pressured', event: 'pull', has_room: true },
+			observed: {
+				outcome: drained.value ? 'wakes_drained' : 'stays_parked',
+				to: readStreamLifecycleState(context),
+			},
+		})
+		// In open_ready: drain resolves immediately, write fills queue -> open_pressured.
+		await context.stream.drain()
+		cases.push({
+			label: 'open_ready + drain',
+			subject: { from: 'open_ready', event: 'drain', has_room: true },
+			observed: { outcome: 'resolves', to: readStreamLifecycleState(context) },
+		})
+		const wroteReadyToFull = context.stream.write({ data: 'b' })
+		context.ready = wroteReadyToFull
+		cases.push({
+			label: 'open_ready + write (full)',
+			subject: { from: 'open_ready', event: 'write', has_room: false },
+			observed: {
+				outcome: wroteReadyToFull ? 'enqueued_ready' : 'enqueued_full',
+				to: readStreamLifecycleState(context),
+			},
+		})
+		// End from open_pressured -> closed; then closed no-ops.
+		context.stream.end()
+		cases.push({
+			label: 'open_pressured + end',
+			subject: { from: 'open_pressured', event: 'end', has_room: false },
+			observed: { outcome: 'wakes_closed', to: readStreamLifecycleState(context) },
+		})
+		const wroteClosed = context.stream.write({ data: 'c' })
+		cases.push({
+			label: 'closed + write',
+			subject: { from: 'closed', event: 'write', has_room: false },
+			observed: {
+				outcome: wroteClosed ? 'unexpected' : 'noop_false',
+				to: readStreamLifecycleState(context),
+			},
+		})
+		context.stream.comment('ignored')
+		cases.push({
+			label: 'closed + comment',
+			subject: { from: 'closed', event: 'comment', has_room: false },
+			observed: { outcome: 'noop', to: readStreamLifecycleState(context) },
+		})
+		await context.stream.drain()
+		cases.push({
+			label: 'closed + drain',
+			subject: { from: 'closed', event: 'drain', has_room: false },
+			observed: { outcome: 'resolves', to: readStreamLifecycleState(context) },
+		})
+		context.stream.end()
+		cases.push({
+			label: 'closed + end',
+			subject: { from: 'closed', event: 'end', has_room: false },
+			observed: { outcome: 'noop', to: readStreamLifecycleState(context) },
+		})
+		await context.reader.cancel()
+		cases.push({
+			label: 'closed + cancel',
+			subject: { from: 'closed', event: 'cancel', has_room: false },
+			observed: { outcome: 'noop', to: readStreamLifecycleState(context) },
+		})
+	}
+
+	// open_pressured + cancel -> closed
+	{
+		const context = createStreamLifecycleContext()
+		const parked = context.stream.drain()
+		await context.reader.cancel()
+		await parked
+		cases.push({
+			label: 'open_pressured + cancel',
+			subject: { from: 'open_pressured', event: 'cancel', has_room: false },
+			observed: { outcome: 'wakes_cancelled', to: readStreamLifecycleState(context) },
+		})
+	}
+
+	// open_ready + end -> closed, open_ready + cancel -> closed, open_ready + comment -> open_pressured
+	{
+		const context = createStreamLifecycleContext()
+		await context.reader.read()
+		context.ready = true
+		context.stream.comment('keepalive')
+		context.ready = false
+		cases.push({
+			label: 'open_ready + comment (full)',
+			subject: { from: 'open_ready', event: 'comment', has_room: false },
+			observed: { outcome: 'enqueued', to: readStreamLifecycleState(context) },
+		})
+		context.stream.end()
+	}
+	{
+		const context = createStreamLifecycleContext()
+		await context.reader.read()
+		context.ready = true
+		context.stream.end()
+		cases.push({
+			label: 'open_ready + end',
+			subject: { from: 'open_ready', event: 'end', has_room: false },
+			observed: { outcome: 'closes', to: readStreamLifecycleState(context) },
+		})
+		await context.reader.cancel()
+	}
+	{
+		const context = createStreamLifecycleContext()
+		await context.reader.read()
+		context.ready = true
+		await context.reader.cancel()
+		cases.push({
+			label: 'open_ready + cancel',
+			subject: { from: 'open_ready', event: 'cancel', has_room: false },
+			observed: { outcome: 'cancels', to: readStreamLifecycleState(context) },
+		})
+	}
+
+	return filterMatrixDistinct(cases)
+}
+
+/** Arranges a `StreamLifecycleContext` into `state` before applying an event. */
+export async function arrangeStreamLifecycle(
+	context: StreamLifecycleContext,
+	state: StreamLifecycleState,
+): Promise<void> {
+	switch (state) {
+		case 'open_pressured':
+			return
+		case 'open_ready':
+			await context.reader.read()
+			context.ready = true
+			return
+		case 'closed':
+			context.stream.end()
+			await context.reader.cancel()
+			return
+	}
+}
+
+/** Applies one `StreamLifecycleEvent` to `context`. */
+export async function stepStreamLifecycle(
+	context: StreamLifecycleContext,
+	event: StreamLifecycleEvent,
+): Promise<void> {
+	switch (event) {
+		case 'write':
+			context.ready = context.stream.write({ data: 'event' })
+			return
+		case 'pull':
+			await context.reader.read()
+			await context.parkedDrain
+			context.ready = true
+			return
+		case 'comment':
+			context.stream.comment('keepalive')
+			context.ready = false
+			return
+		case 'drain':
+			context.parkedDrain = context.stream.drain()
+			if (context.ready || context.stream.closed) await context.parkedDrain
+			return
+		case 'end':
+			context.stream.end()
+			await context.parkedDrain
+			await context.reader.cancel()
+			return
+		case 'cancel':
+			await context.reader.cancel()
+			await context.parkedDrain
+			return
+	}
+}
+
+/** Builds `StateScenario` rows verifying `stream-lifecycle.md` through `executeScenarios`. */
+export function buildStreamLifecycleScenarios(): ReadonlyArray<
+	StateScenario<StreamLifecycleState, StreamLifecycleEvent, StreamLifecycleContext>
+> {
+	const transitions: ReadonlyArray<{
+		readonly name: string
+		readonly from: StreamLifecycleState
+		readonly event: StreamLifecycleEvent
+		readonly to: StreamLifecycleState
+	}> = [
+		{
+			name: 'open_pressured + pull -> open_ready',
+			from: 'open_pressured',
+			event: 'pull',
+			to: 'open_ready',
+		},
+		{
+			name: 'open_ready + write -> open_pressured',
+			from: 'open_ready',
+			event: 'write',
+			to: 'open_pressured',
+		},
+		{
+			name: 'open_ready + comment -> open_pressured',
+			from: 'open_ready',
+			event: 'comment',
+			to: 'open_pressured',
+		},
+		{
+			name: 'open_ready + drain -> open_ready',
+			from: 'open_ready',
+			event: 'drain',
+			to: 'open_ready',
+		},
+		{ name: 'open_ready + end -> closed', from: 'open_ready', event: 'end', to: 'closed' },
+		{ name: 'open_ready + cancel -> closed', from: 'open_ready', event: 'cancel', to: 'closed' },
+		{
+			name: 'open_pressured + write -> open_pressured',
+			from: 'open_pressured',
+			event: 'write',
+			to: 'open_pressured',
+		},
+		{ name: 'open_pressured + end -> closed', from: 'open_pressured', event: 'end', to: 'closed' },
+		{
+			name: 'open_pressured + cancel -> closed',
+			from: 'open_pressured',
+			event: 'cancel',
+			to: 'closed',
+		},
+		{ name: 'closed + write -> closed', from: 'closed', event: 'write', to: 'closed' },
+		{ name: 'closed + drain -> closed', from: 'closed', event: 'drain', to: 'closed' },
+		{ name: 'closed + end -> closed', from: 'closed', event: 'end', to: 'closed' },
+	]
+	return transitions.map((entry) => ({
+		transition: entry,
+		arrange: arrangeStreamLifecycle,
+		act: stepStreamLifecycle,
+		assert: (context, state) => {
+			const actual = readStreamLifecycleState(context)
+			if (actual !== state) {
+				throw new Error(`expected stream state '${state}', got '${actual}'`)
+			}
+		},
+	}))
 }

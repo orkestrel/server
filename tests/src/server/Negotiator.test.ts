@@ -36,7 +36,7 @@ describe('Negotiator#negotiate', () => {
 		expect(negotiator.negotiate(header, ['text/html', 'application/json'])).toBe('application/json')
 	})
 
-	it('a wildcard `;q=0` only rejects the wildcard coverage, not a later exact match', () => {
+	it('rejects only the wildcard coverage on wildcard `;q=0`, not a later exact match', () => {
 		const negotiator = new Negotiator()
 		const header = 'text/*;q=0, text/html;q=1'
 		expect(negotiator.negotiate(header, ['text/html'])).toBe('text/html')

@@ -292,7 +292,7 @@ describe('compose', () => {
 		expect(response.headers.get('x-test')).toBe('yes')
 	})
 
-	it('a short-circuit skips downstream but an outer middleware still post-processes the response', async () => {
+	it('skips downstream on short-circuit while an outer middleware still post-processes the response', async () => {
 		const terminalRan = new ServerObservation(false)
 		const downstreamRan = new ServerObservation(false)
 		const outer = createResponseHeader('x-outer', 'seen')
@@ -448,11 +448,11 @@ describe('parseCookies', () => {
 		expect(parseCookies(undefined)).toEqual({})
 	})
 
-	it('URL-decodes values, skips malformed pairs', () => {
+	it('decodes percent-encoded values and skips malformed pairs', () => {
 		expect(parseCookies('a=hello%20world; noeq; b=x')).toEqual({ a: 'hello world', b: 'x' })
 	})
 
-	it('a later duplicate name wins', () => {
+	it('prefers a later duplicate cookie name over an earlier one', () => {
 		expect(parseCookies('a=1; a=2')).toEqual({ a: '2' })
 	})
 
@@ -521,7 +521,7 @@ describe('serializeCookie / isCookieAttribute', () => {
 		expect(serializeCookie('a', 'b')).not.toContain('Max-Age')
 	})
 
-	it('isCookieAttribute rejects control chars, commas, and semicolons', () => {
+	it('rejects control chars, commas, and semicolons in isCookieAttribute', () => {
 		expect(isCookieAttribute('example.com')).toBe(true)
 		expect(isCookieAttribute('a;b')).toBe(false)
 		expect(isCookieAttribute('a,b')).toBe(false)
@@ -579,7 +579,7 @@ describe('writeSignedCookie / readSignedCookie', () => {
 		await expect(readSignedCookie(request, 'session', createSigner('shh'))).resolves.toBeUndefined()
 	})
 
-	it('an absent cookie reads as undefined', async () => {
+	it('reads an absent cookie as undefined', async () => {
 		const request = new Request('http://localhost/')
 		await expect(readSignedCookie(request, 'session', createSigner('shh'))).resolves.toBeUndefined()
 	})
@@ -798,7 +798,7 @@ describe('computeCodingQuality / resolveCoding / negotiateEncoding', () => {
 		expect(computeCodingQuality(entries, 'br')).toBe(0.1)
 	})
 
-	it('an explicit ;q=0 rejects even with a wildcard present', () => {
+	it('rejects outright on an explicit ;q=0', () => {
 		const entries = parseAcceptHeader('gzip;q=0, *;q=1')
 		expect(computeCodingQuality(entries, 'gzip')).toBe(0)
 	})
@@ -829,17 +829,17 @@ describe('computeCodingQuality / resolveCoding / negotiateEncoding', () => {
 })
 
 describe('matchMediaType', () => {
-	it('exact match ranks 0 at q 1', () => {
+	it('ranks an exact match 0 at q 1', () => {
 		const entries = parseAcceptHeader('text/html')
 		expect(matchMediaType(entries, 'text/html')).toEqual({ q: 1, rank: 0 })
 	})
 
-	it('subtype wildcard ranks 1', () => {
+	it('ranks a subtype wildcard 1', () => {
 		const entries = parseAcceptHeader('text/*;q=0.8')
 		expect(matchMediaType(entries, 'text/plain')).toEqual({ q: 0.8, rank: 1 })
 	})
 
-	it('any-range wildcard ranks 2', () => {
+	it('ranks an any-range wildcard 2', () => {
 		const entries = parseAcceptHeader('*/*;q=0.5')
 		expect(matchMediaType(entries, 'application/json')).toEqual({ q: 0.5, rank: 2 })
 	})
@@ -849,12 +849,12 @@ describe('matchMediaType', () => {
 		expect(matchMediaType(entries, 'application/json')).toBeUndefined()
 	})
 
-	it('an exact ;q=0 rejects outright', () => {
+	it('rejects outright on an exact ;q=0', () => {
 		const entries = parseAcceptHeader('text/html;q=0')
 		expect(matchMediaType(entries, 'text/html')).toBeUndefined()
 	})
 
-	it('a wildcard ;q=0 only rejects the wildcard coverage, not a more-specific match', () => {
+	it('rejects only the wildcard coverage on wildcard ;q=0, not a more-specific match', () => {
 		const entries = parseAcceptHeader('*/*;q=0, text/html;q=0.5')
 		expect(matchMediaType(entries, 'text/html')).toEqual({ q: 0.5, rank: 0 })
 		expect(matchMediaType(entries, 'application/json')).toBeUndefined()
@@ -862,17 +862,17 @@ describe('matchMediaType', () => {
 })
 
 describe('computeLanguageQuality', () => {
-	it('exact match', () => {
+	it('returns the exact-match quality score', () => {
 		const entries = parseAcceptHeader('en-US, en;q=0.8')
 		expect(computeLanguageQuality(entries, 'en-US')).toBe(1)
 	})
 
-	it('primary-tag prefix match', () => {
+	it('returns the primary-tag prefix quality score', () => {
 		const entries = parseAcceptHeader('en;q=0.8')
 		expect(computeLanguageQuality(entries, 'en-US')).toBe(0.8)
 	})
 
-	it('wildcard match', () => {
+	it('returns the wildcard quality score', () => {
 		const entries = parseAcceptHeader('*;q=0.5')
 		expect(computeLanguageQuality(entries, 'fr')).toBe(0.5)
 	})
@@ -961,7 +961,7 @@ describe('computeBodyETag / matchesETag / unwrapETag', () => {
 		expect(matchesETag('"x", "z"', 'W/"y"')).toBe(false)
 	})
 
-	it('unwrapETag strips only the weak prefix', () => {
+	it('strips only the weak prefix in unwrapETag', () => {
 		expect(unwrapETag('W/"abc"')).toBe('"abc"')
 		expect(unwrapETag('"abc"')).toBe('"abc"')
 	})
@@ -1128,7 +1128,7 @@ describe('mergeVary', () => {
 		expect(mergeVary('Accept-Encoding', 'Origin')).toBe('Accept-Encoding, Origin')
 	})
 
-	it('does not duplicate an existing value, case-insensitively', () => {
+	it('omits duplicating an existing value, case-insensitively', () => {
 		expect(mergeVary('Origin', 'origin')).toBe('Origin')
 	})
 
@@ -1180,7 +1180,7 @@ describe('computeIPv6Network / computeClientKey', () => {
 		expect(computeIPv6Network('fe80::1%eth0')).toBe('fe80:0:0:0::/64')
 	})
 
-	it('does not collapse an IPv4-mapped address', () => {
+	it('leaves an IPv4-mapped address uncollapsed', () => {
 		expect(computeIPv6Network('::ffff:192.0.2.1')).toBeUndefined()
 	})
 
@@ -1188,7 +1188,7 @@ describe('computeIPv6Network / computeClientKey', () => {
 		expect(computeIPv6Network('192.0.2.1')).toBeUndefined()
 	})
 
-	it('computeClientKey collapses IPv6 but leaves IPv4 unchanged', () => {
+	it('collapses IPv6 in computeClientKey while leaving IPv4 unchanged', () => {
 		expect(computeClientKey('2001:db8:1:2::1')).toBe('2001:db8:1:2::/64')
 		expect(computeClientKey('192.0.2.1')).toBe('192.0.2.1')
 	})
@@ -1563,7 +1563,7 @@ describe('readBody', () => {
 		await expect(readBody(request, { limit: 10 })).rejects.toThrow(ContentTooLargeError)
 	})
 
-	it('transparently decompresses a gzip body', async () => {
+	it('decompresses a gzip body transparently', async () => {
 		const compressed = await compressServerFixture('{"greeting":"hi"}')
 		const request = new Request('http://localhost/', {
 			method: 'POST',
@@ -1573,7 +1573,7 @@ describe('readBody', () => {
 		await expect(readBody(request)).resolves.toEqual({ greeting: 'hi' })
 	})
 
-	it('zip-bomb: aborts before materializing when decompressed output exceeds the cap', async () => {
+	it('aborts a zip-bomb before materializing when decompressed output exceeds the cap', async () => {
 		const compressed = await compressServerFixture('x'.repeat(1_000_000))
 		const request = new Request('http://localhost/', {
 			method: 'POST',
@@ -1585,7 +1585,7 @@ describe('readBody', () => {
 		)
 	})
 
-	it('isolation case: a payload under the wire limit but over the decompression cap is a 413, not a pass', async () => {
+	it('rejects with 413 when a payload is under the wire limit but over the decompression cap', async () => {
 		const compressed = await compressServerFixture('y'.repeat(500_000))
 		expect(compressed.byteLength).toBeLessThan(50_000)
 		const request = new Request('http://localhost/', {
@@ -1598,7 +1598,7 @@ describe('readBody', () => {
 		)
 	})
 
-	it('a corrupt compressed stream maps to a distinct 400, not a 413', async () => {
+	it('maps a corrupt compressed stream to a distinct 400, not a 413', async () => {
 		const request = new Request('http://localhost/', {
 			method: 'POST',
 			headers: { 'content-encoding': 'gzip' },
@@ -1622,7 +1622,7 @@ describe('decompressRequestBody', () => {
 		expect(new TextDecoder().decode(bytes)).toBe('hello world')
 	})
 
-	it('an uncapped (non-positive) cap allows a large decompressed output', async () => {
+	it('allows a large decompressed output when the cap is uncapped (non-positive)', async () => {
 		const compressed = await compressServerFixture('z'.repeat(200_000))
 		const bytes = await decompressRequestBody(compressed, 'gzip', 0)
 		expect(bytes.byteLength).toBe(200_000)
@@ -1663,7 +1663,7 @@ describe('buildErrorResponse', () => {
 		async ({ build, expose, status, body }) => {
 			const rendered = attempt(() => buildErrorResponse(build(), expose))
 			expect(rendered.success).toBe(true)
-			if (!rendered.success) return
+			if (!rendered.success) throw rendered.error
 			expect(rendered.value.status).toBe(status)
 			expect(body === null ? rendered.value.body : await rendered.value.text()).toBe(body)
 		},

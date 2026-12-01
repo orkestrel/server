@@ -141,6 +141,7 @@ export class Server<TState> implements ServerInterface<TState> {
 		readonly requests?: number
 	}
 	#http: NodeHTTPServer | undefined
+	#binding: AbortInterface | undefined
 	#wakeup: AbortInterface = createAbort()
 	#status: ServerStatus = 'idle'
 	#port: number | undefined
@@ -332,12 +333,15 @@ export class Server<TState> implements ServerInterface<TState> {
 			this.#emitter.destroy()
 			return
 		}
+		this.#status = 'stopped'
+		this.#binding?.abort(
+			new ServerError('STATUS', 'server destroyed while starting', { status: 'starting' }),
+		)
 		for (const exchange of this.#requests) exchange.abort()
 		const server = this.#http
 		if (server !== undefined) await this.#close(server, true)
 		this.#http = undefined
 		this.#port = undefined
-		this.#status = 'stopped'
 		this.#emitter.destroy()
 	}
 
@@ -566,6 +570,7 @@ export class Server<TState> implements ServerInterface<TState> {
 		const deadline = this.#startup === undefined ? undefined : createTimeout({ ms: this.#startup })
 		const startup = deadline === undefined ? signal : linkSignal(deadline.signal, signal)
 		const binding = createAbort()
+		this.#binding = binding
 		const relay =
 			startup === undefined
 				? undefined
@@ -589,8 +594,14 @@ export class Server<TState> implements ServerInterface<TState> {
 				})
 			}
 			await listening
+			if (this.#status !== 'starting') {
+				throw new ServerError('STATUS', 'server destroyed while starting', {
+					status: this.#status,
+				})
+			}
 			operation.record(server.address())
 		} catch (error) {
+			const destroyed = this.#status === 'stopped'
 			const expired = deadline?.expired === true
 			const cancelled = startup?.aborted === true
 			// A cancellation removes `events.once`'s temporary error listener. Keep
@@ -600,10 +611,15 @@ export class Server<TState> implements ServerInterface<TState> {
 			binding.abort(error)
 			const listening = operation.pending
 			if (listening !== undefined) await listening.catch(() => undefined)
-			await this.#close(server, true)
-			this.#http = undefined
-			this.#port = undefined
-			this.#status = 'idle'
+			if (!destroyed) {
+				await this.#close(server, true)
+				this.#http = undefined
+				this.#port = undefined
+				this.#status = 'idle'
+			}
+			if (destroyed) {
+				throw new ServerError('STATUS', 'server destroyed while starting', { status: 'starting' })
+			}
 			if (expired && deadline !== undefined) {
 				throw new DOMException(
 					`Server startup exceeded ${deadline.ms} milliseconds`,
@@ -613,6 +629,7 @@ export class Server<TState> implements ServerInterface<TState> {
 			if (cancelled && startup !== undefined) throw startup.reason
 			throw error
 		} finally {
+			if (this.#binding === binding) this.#binding = undefined
 			relay?.[Symbol.dispose]()
 			deadline?.clear()
 		}

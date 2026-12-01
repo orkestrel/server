@@ -4,7 +4,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest'
 import type { SSEStreamInterface } from '@src/server'
 import { sendResponse } from '@orkestrel/router/server'
 import { createSSEParser } from '@orkestrel/sse'
-import { waitForEvent } from '@orkestrel/test'
+import { requireValue, waitForEvent } from '@orkestrel/test'
 import { createLoopback } from '@orkestrel/test/server'
 import { ServerError, Stream } from '@src/server'
 import { ServerObservation } from '../../setupServer.js'
@@ -150,9 +150,7 @@ describe('Stream', () => {
 		})
 		await Promise.resolve()
 		expect(drained.value).toBe(false)
-		const body = stream.response.body
-		expect(body).not.toBeNull()
-		if (body === null) return
+		const body = requireValue(stream.response.body, 'stream response carries a readable body')
 		const reader = body.getReader()
 		const opening = await reader.read()
 		expect(new TextDecoder().decode(opening.value)).toBe(': \n\n')
@@ -174,9 +172,7 @@ describe('Stream', () => {
 
 	it('flips closed and becomes a safe no-op when the CONSUMER cancels the stream', async () => {
 		const stream = new Stream()
-		const body = stream.response.body
-		expect(body).not.toBeNull()
-		if (body === null) return
+		const body = requireValue(stream.response.body, 'stream response carries a readable body')
 		const reader = body.getReader()
 		await reader.cancel()
 		expect(stream.closed).toBe(true)
