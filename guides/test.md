@@ -174,11 +174,12 @@ re-exported; `retryUntil` reads `Result` internally.
 
 The chooser wire contract is shared by the browser journey and its server command.
 
-| Name             | Kind      | Signature                | Summary                                                                               |
-| ---------------- | --------- | ------------------------ | ------------------------------------------------------------------------------------- |
-| `FixtureFile`    | interface | `{ name, mime, bytes }`  | Represents one fixture file as a name, media type, and immutable bytes.               |
-| `ChoiceOptions`  | interface | `{ keyboard?, budget? }` | Configures native file-picker activation and its bounded provider wait.               |
-| `ChooserRequest` | interface | `{ selector, files }`    | Carries a resolved file-input selector and fixture selection to the browser provider. |
+| Name                   | Kind      | Signature                | Summary                                                                               |
+| ---------------------- | --------- | ------------------------ | ------------------------------------------------------------------------------------- |
+| `FixtureFile`          | interface | `{ name, mime, bytes }`  | Represents one fixture file as a name, media type, and immutable bytes.               |
+| `ChoiceOptions`        | interface | `{ keyboard?, budget? }` | Configures native file-picker activation and its bounded provider wait.               |
+| `ChooserRequest`       | interface | `{ selector, files }`    | Carries a resolved file-input selector and fixture selection to the browser provider. |
+| `ChunkParserInterface` | interface | `{ parse() }`            | Parses incremental text chunks into zero or more decoded records.                     |
 
 #### Constants
 
@@ -293,6 +294,10 @@ instead of propagating.
 | `appendMatrixConflict`   | function | `(matrix: Matrix, id: string, key: string, value: MatrixValue, duplicate?: string) => Matrix`                                                                                                                                               | Clones a matrix with an appended conflicting duplicate of row `id`.                                                                                                                             |
 | `buildMatrixSubjects`    | function | `(axes: Readonly<Record<string, readonly MatrixValue[]>>) => readonly MatrixSubject[]`                                                                                                                                                      | Builds the Cartesian product of named matrix condition axes as flat subjects.                                                                                                                   |
 | `filterMatrixRows`       | function | `(matrix: Matrix, predicate: (row: MatrixRow) => boolean) => Matrix`                                                                                                                                                                        | Clones a matrix keeping only rows that satisfy `predicate`.                                                                                                                                     |
+| `feedChunks`             | function | `<T>(parser: ChunkParserInterface<T>, chunks: readonly string[]) => readonly T[]`                                                                                                                                                           | Feeds every text chunk through a parser in order and returns the flattened records.                                                                                                             |
+| `sliceChunks`            | function | `(text: string, size: number) => readonly string[]`                                                                                                                                                                                         | Slices text into consecutive chunks of at most `size` UTF-16 code units.                                                                                                                        |
+| `buildChunkSequences`    | function | `(text: string, sizes?: readonly number[]) => ReadonlyArray<readonly string[]>`                                                                                                                                                             | Builds deterministic fixed-size and two-way split chunk sequences for chunk-invariance testing.                                                                                                 |
+| `partitionChunks`        | function | `(text: string, random: () => number) => readonly string[]`                                                                                                                                                                                 | Splits text into consecutive non-empty chunks using bounded pseudo-random step sizes.                                                                                                           |
 
 `dropRegistration` is the mechanic `createSignal`'s one-shot and scope-abort paths share, exported
 because both of them call it rather than because a consumer was expected to. Reaching it takes a
@@ -1185,6 +1190,9 @@ adds it to a run whose command line names the reporters.
 | `ProgressCancel`          | interface | `{ reason, time }`                                                                                                                                                               | Represents the first cancel a run recorded.                                                                                                                                                                                  |
 | `ProgressRun`             | interface | `{ pid, wall, state, bail, elapsed, done, planned, exact, rate, remaining, projects, running, cancel, failures, overhead, unhandled }`                                           | Represents where one run stands, read from its progress lines.                                                                                                                                                               |
 | `ProgressPluginInterface` | interface | `{ name, configureVitest() }`                                                                                                                                                    | Represents the Vitest plugin that adds one progress reporter to every run naming a progress file.                                                                                                                            |
+| `NodeScriptOptions`       | interface | `{ directory?, arguments?, environment?, input?, timeout? }`                                                                                                                     | Configures synchronous Node script execution.                                                                                                                                                                                |
+| `NodeScriptResult`        | interface | `{ status, signal, stdout, stderr, output }`                                                                                                                                     | Carries exit metadata and decoded output captured from a Node script run.                                                                                                                                                    |
+| `ChildHandle`             | interface | `{ exitCode, signalCode, pid?, once(), off(), kill() }`                                                                                                                          | Views the child-process members needed to test exit state, kill a live process, and await its `exit` event.                                                                                                                  |
 
 #### Constants
 
@@ -1246,6 +1254,10 @@ adds it to a run whose command line names the reporters.
 | `listMatrices`            | function | `(directory: string \| URL) => readonly string[]`                                                                                                            | Lists sorted Markdown matrix scopes stored inside a directory.                                                                     |
 | `readMatrix`              | function | `(directory: string \| URL, scope: string) => Matrix`                                                                                                        | Reads and parses one named Markdown matrix file inside a directory, refusing path traversal.                                       |
 | `readMatrices`            | function | `(directory: string \| URL) => readonly Matrix[]`                                                                                                            | Reads and parses every Markdown matrix file inside a directory in sorted scope order.                                              |
+| `executeNodeScript`       | function | `(path: string, options?: NodeScriptOptions) => NodeScriptResult`                                                                                            | Executes a Node script file synchronously under the current runtime binary and returns its exit metadata and decoded output.       |
+| `executeNodeProbe`        | function | `(directory: string, target: string, source: string, options?: Omit<NodeScriptOptions, 'directory'>) => string`                                              | Writes a contained Node probe script inside `directory`, runs it synchronously, and returns its trimmed combined output.           |
+| `terminatePid`            | function | `(pid: number \| undefined) => void`                                                                                                                         | Sends `SIGKILL` to a positive integer process id during cleanup without failing when the process has already exited.               |
+| `terminateChild`          | function | `(child: ChildHandle, timeout?: number) => Promise<void>`                                                                                                    | Force-kills a child process handle with `SIGKILL` and awaits its `exit` event when it has not exited already.                      |
 
 `hasScratchPath` takes a scratch's absolute path and a relative or absolute target. It checks
 containment before inspecting the root, returns `false` for a missing root or entry, and refuses a
@@ -1458,6 +1470,20 @@ adopted.release()
 | --------- | --------------------- | ---------------------------------------------------- |
 | `read`    | `string \| undefined` | Reads one stored cookie value.                       |
 | `capture` | `readonly string[]`   | Applies every `Set-Cookie` field a response carries. |
+
+#### `ChunkParserInterface`
+
+| Method  | Returns        | Summary                                                       |
+| ------- | -------------- | ------------------------------------------------------------- |
+| `parse` | `readonly T[]` | Feeds one text chunk and returns the records decoded from it. |
+
+#### `ChildHandle`
+
+| Method | Returns   | Summary                                        |
+| ------ | --------- | ---------------------------------------------- |
+| `once` | `unknown` | Subscribes a one-shot exit listener.           |
+| `off`  | `unknown` | Removes a previously registered exit listener. |
+| `kill` | `boolean` | Sends a signal to the child process.           |
 
 #### `PortfolioInterface`
 
@@ -2838,6 +2864,34 @@ captureError(() => roundTripJSON({ a: [{ b: NaN }] }))
 // Error: JSON values must contain finite numbers — at any depth, rather than a silent null
 ```
 
+### Slice and feed incremental chunks
+
+Incremental stream parsers accept fixed-width slices, two-way cuts, and seeded random partitions
+through `sliceChunks`, `buildChunkSequences`, `partitionChunks`, and `feedChunks`.
+
+```ts
+import type { ChunkParserInterface } from '@orkestrel/test'
+import { buildChunkSequences, feedChunks, partitionChunks, sliceChunks } from '@orkestrel/test'
+import { seededRandom } from '@orkestrel/contract'
+
+const createLineParser = (): ChunkParserInterface<string> => {
+	let pending = ''
+	return {
+		parse: (chunk) => {
+			pending += chunk
+			const parts = pending.split('\n')
+			pending = parts.pop() ?? ''
+			return parts.filter((part) => part.length > 0)
+		},
+	}
+}
+
+sliceChunks('abcde', 2) // ['ab', 'cd', 'e']
+buildChunkSequences('ab', [1]) // [['a', 'b'], ['', 'ab'], ['a', 'b'], ['ab', '']]
+partitionChunks('alpha\nbeta\n', seededRandom(1)).join('') // 'alpha\nbeta\n'
+feedChunks(createLineParser(), ['al', 'pha\nbe', 'ta\n']) // ['alpha', 'beta']
+```
+
 ### Prove a guard is total
 
 Every member throws on a naive read or violates a naive structural assumption. A total guard
@@ -3757,6 +3811,40 @@ resolveContained(root, '/etc/passwd') // undefined — absolute and outside
 scratch.destroy()
 ```
 
+### Run Node probes and stop child processes
+
+Contained child Node scripts and process cleanup share `executeNodeScript`, `executeNodeProbe`,
+`terminatePid`, and `terminateChild`.
+
+```ts
+import type { ChildHandle } from '@orkestrel/test/server'
+import { spawn } from 'node:child_process'
+import {
+	createScratch,
+	executeNodeProbe,
+	executeNodeScript,
+	terminateChild,
+	terminatePid,
+} from '@orkestrel/test/server'
+
+const scratch = createScratch({ files: { 'echo.mjs': "console.log('ready')" } })
+try {
+	executeNodeScript('echo.mjs', { directory: scratch.path }).output.trim() // 'ready'
+	executeNodeProbe(scratch.path, 'probe.mjs', "console.log('ok')") // 'ok'
+} finally {
+	scratch.destroy()
+}
+
+const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'])
+terminatePid(child.pid)
+await terminateChild(child)
+
+const next = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'])
+const handle: ChildHandle = next
+handle.kill('SIGKILL')
+await terminateChild(next)
+```
+
 ### Build and mount a fixture
 
 `build` makes the element, `mount` attaches it, and `render` is the pair in one call. Register the
@@ -4567,7 +4655,9 @@ Each entry names the contracts its file proves. The test names carry the cases.
   as the `cause`, beside a non-error throw named by its type and handed back as the `cause`
   unchanged. `executeScenarios` takes a table walked in written order against a fresh context per
   row, a builder called for the row it is building and awaited when it returns a promise, and a run
-  stopped at the first failing row with the rows after it never started.
+  stopped at the first failing row with the rows after it never started. `feedChunks`, `sliceChunks`,
+  `buildChunkSequences`, and `partitionChunks` cover ordered chunk decoding, positive-integer slice
+  validation, two-way split sequences, and bounded seeded random partitions.
 - [`tests/src/core/factories.test.ts`](../tests/src/core/factories.test.ts) — the truncating
   `clear()`, `createTeardown`, and `createHostileValues` contracts. `createRecorder` records typed
   tuples in call order, and truncates a `calls` array the test
@@ -4975,7 +5065,9 @@ Each entry names the contracts its file proves. The test names carry the cases.
   below one retry interval, a signal already aborted before anything is attempted, the refused
   bounds, and — on each host by the mechanism that host actually refuses a removal for — an
   allocation held until the holder lets go, its budget exhausted with the host's own refusal as the
-  `cause` and then destroyed after the hold ends.
+  `cause` and then destroyed after the hold ends. `executeNodeScript`, `executeNodeProbe`,
+  `terminatePid`, and `terminateChild` cover synchronous Node execution, contained probe runs,
+  positive pid termination, and child `exit` listener cleanup.
 - [`tests/src/server/factories.test.ts`](../tests/src/server/factories.test.ts) — the
   `createScratch`, destroyed-allocation, and `createLoopback` contracts. `createLoopback` takes a
   real `fetch` answered from its own origin, a live keep-alive connection dropped by `destroy()`
