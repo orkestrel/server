@@ -1513,6 +1513,25 @@
 			"rules": {
 				"policy/no-test-helper": "error"
 			}
+		},
+		{
+			"files": ["tests/**/*.test.ts"],
+			"rules": {
+				"policy/no-malformed-title": "error",
+				"vitest/prefer-lowercase-title": ["error", { "ignoreTopLevelDescribe": true }],
+				"vitest/consistent-test-it": ["error", { "fn": "it", "withinDescribe": "it" }],
+				"vitest/expect-expect": [
+					"error",
+					{ "assertFunctionNames": ["expect", "expectTypeOf", "assert"] }
+				],
+				"vitest/max-nested-describe": ["error", { "max": 2 }],
+				"vitest/require-top-level-describe": "error",
+				"vitest/valid-describe-callback": "error",
+				"vitest/require-hook": ["error", { "allowedFunctionCalls": ["tester.run"] }],
+				"vitest/no-conditional-expect": "error",
+				"policy/no-branched-case": "error",
+				"policy/no-collection-await": "error"
+			}
 		}
 	]
 }

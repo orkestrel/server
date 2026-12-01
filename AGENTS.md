@@ -31,6 +31,8 @@ repository's own copies and resolve here.
 In Claude Code, also read the Claude bridge: `../scaffold/.claude/AGENTS.md` beside a checkout, or
 `node_modules/@orkestrel/scaffold/dist/host/claude/AGENTS.md` from the installed copy. Keep no
 `CLAUDE.md` in this repository; one stops Claude Code from reading this file.
+In Antigravity, also read the Antigravity bridge: `../scaffold/.gemini/GEMINI.md` beside a
+checkout, or `node_modules/@orkestrel/scaffold/dist/host/gemini/GEMINI.md` from the installed copy.
 
 Edit none of the scaffold-owned files here. The `scaffold repair` command restores them, so a
 change to one is a commit in the scaffold repository followed by a release.

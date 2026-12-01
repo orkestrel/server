@@ -25,12 +25,16 @@ export interface PolicyExpression extends PolicyNode {
 		| 'var'
 	readonly expression?: boolean
 	readonly readonly?: boolean
+	readonly async?: boolean
+	readonly await?: boolean
 	readonly test?: PolicyExpression
+	readonly consequent?: PolicyExpression
 	readonly alternate?: PolicyExpression | null
 	readonly object?: PolicyExpression
 	readonly property?: PolicyExpression
 	readonly computed?: boolean
 	readonly callee?: PolicyExpression
+	readonly tag?: PolicyExpression
 	readonly argument?: PolicyExpression | null
 	readonly arguments?: readonly PolicyExpression[]
 	readonly elements?: ReadonlyArray<PolicyExpression | null>
@@ -46,6 +50,7 @@ export interface PolicyExpression extends PolicyNode {
 	readonly source?: PolicyExpression | null
 	readonly specifiers?: readonly PolicyExpression[]
 	readonly imported?: PolicyExpression
+	readonly local?: PolicyExpression
 	readonly exported?: PolicyExpression
 }
 
@@ -108,6 +113,24 @@ export interface PolicyTerm {
 export interface PolicyHit {
 	readonly term: PolicyTerm
 	readonly index: number
+}
+
+/** Describes the binding name and the modifier chain a registration callee reads through. */
+export interface PolicyChain {
+	readonly root: string
+	readonly properties: readonly string[]
+}
+
+/** Describes one Vitest registration call: whether it opens a suite, and its title argument. */
+export interface PolicyRegistration {
+	readonly suite: boolean
+	readonly title: PolicyExpression | undefined
+}
+
+/** Pairs the clause a test title breaks with the opening word the clause reads. */
+export interface PolicyClause {
+	readonly messageId: string
+	readonly opener: string
 }
 
 /** Describes one diagnostic a policy rule emits. */
@@ -473,6 +496,102 @@ export const POLICY_VOICE_STOPWORDS: readonly string[] = Object.freeze([
 	'Witness',
 	'Yes',
 ])
+
+/**
+ * Matches the lint population the title rule runs over, as the Oxlint configuration declares it:
+ * every test file under the test tree.
+ */
+export const POLICY_TITLE_GLOBS: readonly string[] = Object.freeze(['tests/**/*.test.ts'])
+
+/** Lists the binding names whose call registers a test case, before any modifier. */
+export const POLICY_TESTER_NAMES: readonly string[] = Object.freeze(['it', 'test'])
+
+/** Lists the binding names whose call registers a suite, whose title names a subject. */
+export const POLICY_SUITE_NAMES: readonly string[] = Object.freeze(['describe', 'suite'])
+
+/** Lists every Vitest modifier a registration chain can carry between its binding and its call. */
+export const POLICY_TITLE_MODIFIERS: readonly string[] = Object.freeze([
+	'concurrent',
+	'each',
+	'extend',
+	'fails',
+	'for',
+	'only',
+	'override',
+	'runIf',
+	'scoped',
+	'sequential',
+	'shuffle',
+	'skip',
+	'skipIf',
+	'todo',
+])
+
+/** Lists the modifiers whose call returns a registration function rather than registering a case. */
+export const POLICY_TITLE_FACTORIES: readonly string[] = Object.freeze([
+	'each',
+	'extend',
+	'for',
+	'runIf',
+	'skipIf',
+])
+
+/** Lists the modifiers that register one case per table row under one title. */
+export const POLICY_TITLE_TABLES: readonly string[] = Object.freeze(['each', 'for'])
+
+/** Lists the opening words that state a condition, which a title places after its outcome. */
+export const POLICY_TITLE_CONDITIONS: readonly string[] = Object.freeze([
+	'after',
+	'before',
+	'during',
+	'for',
+	'given',
+	'if',
+	'in',
+	'on',
+	'once',
+	'under',
+	'unless',
+	'until',
+	'upon',
+	'when',
+	'whenever',
+	'where',
+	'while',
+	'with',
+	'without',
+])
+
+/** Lists the adverbs a title can open with before its third-person verb. */
+export const POLICY_TITLE_ADVERBS: readonly string[] = Object.freeze([
+	'again',
+	'also',
+	'always',
+	'never',
+	'only',
+	'still',
+])
+
+/** Caps the characters of an opener or a binding name a title diagnostic quotes. */
+export const POLICY_TITLE_CAP = 40
+
+/** Lists the verbs that name no outcome a reader can check. */
+export const POLICY_TITLE_VAGUE: readonly string[] = Object.freeze(['does', 'handles', 'works'])
+
+/** Matches the code spans a title opens with, which name its subject rather than its verb. */
+export const POLICY_CODE_PATTERN = /^(?:`[^`]*`\s*)+/u
+
+/** Matches a Vitest table placeholder at the start of a word: a printf token or a `$` key. */
+export const POLICY_PLACEHOLDER_PATTERN = /^(?:%[sdifjoc#$%]|\$[\w$.]*)/u
+
+/**
+ * Matches an id prefix such as `H1s`, `C3`, `A8.1`, or `[T12]`, which names a record rather than a
+ * case.
+ */
+export const POLICY_ID_PATTERN = /^[([]?[A-Za-z]{0,3}\d+(?:\.\d+)*[A-Za-z]{0,2}[\])]?[:.,)-]?$/u
+
+/** Matches a word that opens with a method or function call, such as `is()` or `Store.read(key)`. */
+export const POLICY_METHOD_PATTERN = /^[#.]?[A-Za-z_$][\w$.#]*\(/u
 
 /**
  * Lists every substitution-table row whose ban is unconditional, beside its replacement.
@@ -1075,6 +1194,358 @@ export function reportTerm(context: PolicyContext, comment: PolicyComment): void
 /** Reports every banned term the comments of one linted file carry. */
 export function reportComments(context: PolicyContext): void {
 	for (const comment of context.sourceCode.getAllComments()) reportTerm(context, comment)
+}
+
+/**
+ * Reports whether Vitest's static list reads a case from a call of a binding name.
+ *
+ * @param name - The binding name a registration call starts from.
+ * @returns True if the name is `it` or `test`, starts with `test`, or ends in `Test`; false otherwise.
+ */
+export function isPolicyTester(name: string): boolean {
+	return POLICY_TESTER_NAMES.includes(name) || name.startsWith('test') || name.endsWith('Test')
+}
+
+/**
+ * Reads the binding name and the modifiers of a registration callee, through member reads, calls,
+ * and tagged templates.
+ *
+ * @param node - The callee, or a link of its chain.
+ * @returns The chain from its binding name, or `undefined` where a computed member or another
+ *   expression breaks it.
+ */
+export function expressionToPolicyChain(
+	node: PolicyExpression | null | undefined,
+): PolicyChain | undefined {
+	if (node === undefined || node === null) return undefined
+	if (node.type === 'Identifier') {
+		const root = identifierToPolicyName(node)
+		return root === undefined ? undefined : { root, properties: [] }
+	}
+	if (node.type === 'CallExpression') return expressionToPolicyChain(node.callee)
+	if (node.type === 'TaggedTemplateExpression') return expressionToPolicyChain(node.tag)
+	if (node.type !== 'MemberExpression' || node.computed === true) return undefined
+	const property = identifierToPolicyName(node.property)
+	const chain = expressionToPolicyChain(node.object)
+	if (chain === undefined || property === undefined) return undefined
+	return { root: chain.root, properties: [...chain.properties, property] }
+}
+
+/**
+ * Reads the binding chain of a call shaped as a Vitest registration, whatever the binding's name.
+ *
+ * @remarks
+ * The callee carries only Vitest modifiers. A call of a table, condition, or `extend` modifier
+ * returns a registration function, so the call it returns registers the case and the modifier call
+ * itself registers nothing.
+ *
+ * @param node - The call expression to read.
+ * @returns The callee's chain, or `undefined` where the call has no registration shape.
+ */
+export function callToPolicyChain(node: PolicyExpression): PolicyChain | undefined {
+	const callee = node.callee
+	if (callee === undefined) return undefined
+	const inner =
+		callee.type === 'CallExpression'
+			? callee.callee
+			: callee.type === 'TaggedTemplateExpression'
+				? callee.tag
+				: undefined
+	const factory =
+		inner?.type === 'MemberExpression' && inner.computed !== true
+			? identifierToPolicyName(inner.property)
+			: undefined
+	if (inner !== undefined && (factory === undefined || !POLICY_TITLE_FACTORIES.includes(factory))) {
+		return undefined
+	}
+	if (
+		callee.type === 'MemberExpression' &&
+		POLICY_TITLE_FACTORIES.includes(identifierToPolicyName(callee.property) ?? '')
+	) {
+		return undefined
+	}
+	const chain = expressionToPolicyChain(inner ?? callee)
+	if (
+		chain === undefined ||
+		!chain.properties.every((property) => POLICY_TITLE_MODIFIERS.includes(property))
+	) {
+		return undefined
+	}
+	return chain
+}
+
+/**
+ * Reads the Vitest registration a call makes, as Vitest's static list reads one.
+ *
+ * @remarks
+ * The call has the shape `callToPolicyChain` reads, from a binding the static list reads,
+ * `describe`, or `suite`. A call of a name that only starts with `test` or ends in `Test`
+ * registers a case only where it passes a function, so a helper such as `testToStem(path)` reads as
+ * no case.
+ *
+ * @param node - The call expression to read.
+ * @returns The registration, or `undefined` where the call registers no case or suite.
+ */
+export function callToPolicyRegistration(node: PolicyExpression): PolicyRegistration | undefined {
+	const chain = callToPolicyChain(node)
+	if (chain === undefined) return undefined
+	const suite = POLICY_SUITE_NAMES.includes(chain.root)
+	if (!suite && !isPolicyTester(chain.root)) return undefined
+	const args = node.arguments ?? []
+	if (
+		!suite &&
+		!POLICY_TESTER_NAMES.includes(chain.root) &&
+		!args.slice(1).some((argument) => isPolicyFunction(argument))
+	) {
+		return undefined
+	}
+	return { suite, title: args[0] }
+}
+
+/**
+ * Reads the clause a literal test title breaks, from the word it opens with.
+ *
+ * @remarks
+ * A title completes the sentence "SUBJECT TITLE" with a third-person present verb phrase, outcome
+ * first. The opening code spans name a sub-subject and are skipped, and so are the adverbs
+ * `POLICY_TITLE_ADVERBS` lists, so `never calls` and `` `parseArgs` reads `` both conform.
+ *
+ * @param title - The decoded title text.
+ * @returns The clause and the word it read, or `undefined` where the title conforms.
+ */
+export function titleToPolicyClause(title: string): PolicyClause | undefined {
+	const trimmed = title.trim()
+	const rest = trimmed.replace(POLICY_CODE_PATTERN, '')
+	const words = rest.split(/\s+/u).filter((word) => word !== '')
+	const first = words[0]
+	if (first === undefined) {
+		return { messageId: trimmed.includes('(') ? 'method' : 'verb', opener: trimmed }
+	}
+	const lead = first.toLowerCase().replace(/[^a-z]/gu, '')
+	if (lead === 'should') return { messageId: 'should', opener: first }
+	if (POLICY_PLACEHOLDER_PATTERN.test(first)) return { messageId: 'verb', opener: first }
+	if (POLICY_ID_PATTERN.test(first)) return { messageId: 'id', opener: first }
+	if (POLICY_METHOD_PATTERN.test(first)) return { messageId: 'method', opener: first }
+	if (POLICY_TITLE_CONDITIONS.includes(lead)) return { messageId: 'condition', opener: first }
+	const word =
+		words.find((entry) => !POLICY_TITLE_ADVERBS.includes(entry.toLowerCase())) ?? words.at(-1) ?? ''
+	const letters = word.replace(/[^A-Za-z]/gu, '')
+	if (POLICY_TITLE_VAGUE.includes(letters.toLowerCase())) {
+		return { messageId: 'vague', opener: word }
+	}
+	if (POLICY_PLACEHOLDER_PATTERN.test(word)) return { messageId: 'verb', opener: word }
+	const voiced = isPolicyVoiced(`${letters.charAt(0).toUpperCase()}${letters.slice(1)}`)
+	return voiced ? undefined : { messageId: 'verb', opener: word }
+}
+
+/** Reports a registration title that is built at runtime or breaks the title grammar. */
+export function reportTitle(context: PolicyContext, node: PolicyExpression): void {
+	const registration = callToPolicyRegistration(node)
+	const title = registration?.title
+	if (registration === undefined || title === undefined) return
+	const text = expressionToPolicyText(title)
+	if (text === undefined) {
+		context.report({ node: title, messageId: 'runtime' })
+		return
+	}
+	if (registration.suite) return
+	const clause = titleToPolicyClause(text)
+	if (clause === undefined) return
+	context.report({
+		node: title,
+		messageId: clause.messageId,
+		data: { opener: JSON.stringify(clause.opener.slice(0, POLICY_TITLE_CAP)) },
+	})
+}
+
+/**
+ * Reports whether an expression is `it`, `test`, or a modifier chain on either, a `test.extend`
+ * result included.
+ */
+export function isPolicyRegistrar(node: PolicyExpression | null | undefined): boolean {
+	const chain = expressionToPolicyChain(node)
+	return (
+		chain !== undefined &&
+		POLICY_TESTER_NAMES.includes(chain.root) &&
+		chain.properties.every((property) => POLICY_TITLE_MODIFIERS.includes(property))
+	)
+}
+
+/** Reports a binding of a registration function to a name Vitest's static list reads no case from. */
+export function reportAlias(context: PolicyContext, node: PolicyExpression): void {
+	const name = identifierToPolicyName(node.id)
+	if (name === undefined || isPolicyTester(name) || !isPolicyRegistrar(node.init)) return
+	context.report({
+		node,
+		messageId: 'alias',
+		data: { name: JSON.stringify(name.slice(0, POLICY_TITLE_CAP)) },
+	})
+}
+
+/**
+ * Reports whether a reference to a binding ends its chain at an `extend` factory call, the one use
+ * of an aliased registration function that hands Vitest's static list a readable binding.
+ *
+ * @remarks
+ * The chain climbs through non-computed member reads, callees, and tagged-template tags. A chain
+ * that ends anywhere else registers through the alias or lets it escape: into a declarator, an
+ * argument, an export, or a property value.
+ *
+ * @param node - The identifier a reference names, or a link of the chain above it.
+ * @returns True if the chain's last link is a call of an `extend` member; false otherwise.
+ */
+export function isPolicyExtending(node: PolicyExpression): boolean {
+	const parent = node.parent
+	if (
+		parent !== undefined &&
+		parent !== null &&
+		((parent.type === 'MemberExpression' && parent.object === node && parent.computed !== true) ||
+			(parent.type === 'CallExpression' && parent.callee === node) ||
+			(parent.type === 'TaggedTemplateExpression' && parent.tag === node))
+	) {
+		return isPolicyExtending(parent)
+	}
+	const callee = node.callee
+	return (
+		node.type === 'CallExpression' &&
+		callee?.type === 'MemberExpression' &&
+		callee.computed !== true &&
+		identifierToPolicyName(callee.property) === 'extend'
+	)
+}
+
+/**
+ * Reports a Vitest import of `it` or `test` under another name, under which this rule judges no
+ * title, unless every use of that name ends at an `extend` factory call.
+ */
+export function reportAliasImport(context: PolicyContext, node: PolicyExpression): void {
+	if (expressionToPolicyText(node.source) !== 'vitest') return
+	for (const specifier of node.specifiers ?? []) {
+		const imported = identifierToPolicyName(specifier.imported)
+		const name = identifierToPolicyName(specifier.local)
+		if (
+			specifier.type !== 'ImportSpecifier' ||
+			imported === undefined ||
+			name === undefined ||
+			!POLICY_TESTER_NAMES.includes(imported) ||
+			isPolicyTester(name) ||
+			context.sourceCode
+				.getDeclaredVariables(specifier)
+				.flatMap(filterPolicyUses)
+				.every((reference) => isPolicyExtending(reference.identifier))
+		) {
+			continue
+		}
+		context.report({
+			node: specifier,
+			messageId: 'alias',
+			data: { name: JSON.stringify(name.slice(0, POLICY_TITLE_CAP)) },
+		})
+	}
+}
+
+/** Returns the function nearest above a node, or `undefined` where no function encloses it. */
+export function nodeToPolicyFunction(node: PolicyExpression): PolicyExpression | undefined {
+	const parent = node.parent
+	if (parent === undefined || parent === null) return undefined
+	return isPolicyFunction(parent) ? parent : nodeToPolicyFunction(parent)
+}
+
+/** Reports whether a function is a callback a Vitest case registration passes after its title. */
+export function isPolicyCase(node: PolicyExpression): boolean {
+	const parent = node.parent
+	if (parent === undefined || parent === null || parent.type !== 'CallExpression') return false
+	const registration = callToPolicyRegistration(parent)
+	return (
+		registration !== undefined && !registration.suite && (parent.arguments ?? []).indexOf(node) > 0
+	)
+}
+
+/** Reports whether an if statement has no else branch and one throw statement as its consequent. */
+export function isPolicyThrowGuard(node: PolicyExpression): boolean {
+	if (node.alternate !== undefined && node.alternate !== null) return false
+	const consequent = node.consequent
+	if (consequent?.type === 'ThrowStatement') return true
+	const statements =
+		consequent?.type === 'BlockStatement' ? programToPolicyStatements(consequent) : []
+	return statements.length === 1 && statements[0]?.type === 'ThrowStatement'
+}
+
+/**
+ * Names the branch form a node takes in a case body.
+ *
+ * @remarks
+ * A conditional or logical expression branches only as a statement of its own or as an arrow's
+ * whole body; as an operand or an argument it computes a value.
+ *
+ * @param node - An if, switch, conditional, or logical node.
+ * @returns The form's name, or `undefined` where the node is a throwing guard or a value.
+ */
+export function nodeToPolicyBranch(node: PolicyExpression): string | undefined {
+	if (node.type === 'IfStatement') return isPolicyThrowGuard(node) ? undefined : 'an if statement'
+	if (node.type === 'SwitchStatement') return 'a switch statement'
+	const parent = node.parent
+	const statement =
+		parent?.type === 'ExpressionStatement' ||
+		(parent?.type === 'ArrowFunctionExpression' && parent.body === node)
+	if (!statement) return undefined
+	if (node.type === 'ConditionalExpression') return 'a conditional expression'
+	return node.type === 'LogicalExpression' ? 'a logical expression' : undefined
+}
+
+/** Reports control flow in the own body of a case callback, other than a guard that throws. */
+export function reportBranch(context: PolicyContext, node: PolicyExpression): void {
+	const form = nodeToPolicyBranch(node)
+	const owner = nodeToPolicyFunction(node)
+	if (form === undefined || owner === undefined || !isPolicyCase(owner)) return
+	context.report({ node, messageId: 'branch', data: { form } })
+}
+
+/**
+ * Reports whether an await expression is the module-scope `await new GuideCommand(…).execute(…)`
+ * statement that guide parity prescribes, read by name and shape.
+ */
+export function isPolicyGuideRun(node: PolicyExpression): boolean {
+	const parent = node.parent
+	const callee = node.argument?.callee
+	const command = callee?.object
+	return (
+		parent !== undefined &&
+		parent !== null &&
+		parent.type === 'ExpressionStatement' &&
+		isPolicyTop(parent) &&
+		node.argument?.type === 'CallExpression' &&
+		callee?.type === 'MemberExpression' &&
+		callee.computed !== true &&
+		identifierToPolicyName(callee.property) === 'execute' &&
+		command?.type === 'NewExpression' &&
+		identifierToPolicyName(command.callee) === 'GuideCommand'
+	)
+}
+
+/** Reports an await expression or a `for await` loop that no function encloses. */
+export function reportCollection(context: PolicyContext, node: PolicyExpression): void {
+	if (node.type === 'ForOfStatement' && node.await !== true) return
+	if (isPolicyInFunction(node) || (node.type === 'AwaitExpression' && isPolicyGuideRun(node))) {
+		return
+	}
+	const form = node.type === 'ForOfStatement' ? 'for await loop' : 'await expression'
+	context.report({ node, messageId: 'await', data: { form } })
+}
+
+/** Reports an async function passed as the callback of a suite registration. */
+export function reportSuite(context: PolicyContext, node: PolicyExpression): void {
+	const registration = callToPolicyRegistration(node)
+	const chain = callToPolicyChain(node)
+	if (registration === undefined || !registration.suite || chain === undefined) return
+	for (const argument of (node.arguments ?? []).slice(1)) {
+		if (!isPolicyFunction(argument) || argument.async !== true) continue
+		context.report({
+			node: argument,
+			messageId: 'suite',
+			data: { name: JSON.stringify(chain.root.slice(0, POLICY_TITLE_CAP)) },
+		})
+	}
 }
 
 /** Reports function syntax nested inside another function body. */
@@ -2057,6 +2528,87 @@ export const TERM_RULE: PolicyRuleInterface = {
 	},
 }
 
+/** Bans a test title outside the title grammar and a registration the static list cannot read. */
+export const TITLE_RULE: PolicyRuleInterface = {
+	meta: {
+		type: 'problem',
+		docs: {
+			description:
+				'Disallow an it or test title that does not open with a third-person present verb, a registration title built at runtime, and an alias of it, test, or a test.extend result, under which this rule judges no title.',
+		},
+		messages: {
+			verb: `Open this test title with a third-person present verb that completes "SUBJECT TITLE", such as returns, rejects, or reads; {{opener}} is no such verb. A leading code span can name a sub-subject, and one of ${POLICY_TITLE_ADVERBS.join(', ')} can precede the verb.`,
+			condition:
+				'Put the outcome first and the condition after it: open this test title with its third-person verb, such as "returns undefined when the key is absent", rather than with {{opener}}.',
+			should:
+				'Drop {{opener}} and state the outcome as a third-person present verb, such as "returns" for "should return".',
+			id: 'Drop the id prefix {{opener}} and open this test title with a third-person present verb; name the case by its behavior, and keep the record id in a comment or the describe path.',
+			method:
+				'Name the method in the describe block and open this test title with the outcome it produces, such as "returns true for a string", rather than with {{opener}}.',
+			vague:
+				'Replace {{opener}} with the verb that names the checkable outcome, such as returns, rejects, emits, or leaves.',
+			runtime:
+				"Write this title as a string literal, or register the cases through .each or .for with a literal title and %s or $name placeholders; Vitest's static list reads no case name built at runtime.",
+			alias:
+				'Register through it, a name that starts with test, or a name that ends in Test; this rule judges no title registered through {{name}}.',
+		},
+	},
+	create(context) {
+		return {
+			CallExpression: (node) => reportTitle(context, node),
+			VariableDeclarator: (node) => reportAlias(context, node),
+			ImportDeclaration: (node) => reportAliasImport(context, node),
+		}
+	},
+}
+
+/** Bans control flow in the own body of a case callback, other than a guard that throws. */
+export const BRANCH_RULE: PolicyRuleInterface = {
+	meta: {
+		type: 'problem',
+		docs: {
+			description:
+				'Disallow an if statement other than a guard whose one statement is a throw, a switch statement, and a conditional or logical expression statement in the own body of an it or test callback.',
+		},
+		messages: {
+			branch:
+				'Take {{form}} out of this case body, so the case runs one path: throw from a guard (an if with no else whose one statement is a throw), call skip(condition, note) from the test context to skip the case with its reason, or register each path as its own .each or .for row.',
+		},
+	},
+	create(context) {
+		return {
+			IfStatement: (node) => reportBranch(context, node),
+			SwitchStatement: (node) => reportBranch(context, node),
+			ConditionalExpression: (node) => reportBranch(context, node),
+			LogicalExpression: (node) => reportBranch(context, node),
+		}
+	},
+}
+
+/** Bans work a test file awaits while Vitest collects it. */
+export const COLLECTION_RULE: PolicyRuleInterface = {
+	meta: {
+		type: 'problem',
+		docs: {
+			description:
+				'Disallow an await expression or a for await loop outside every function, other than the module-scope await new GuideCommand(…).execute(…) statement, and an async describe or suite callback.',
+		},
+		messages: {
+			await:
+				'Move this {{form}} into a beforeAll hook or a case callback: Vitest runs module scope while it collects the file, so collection waits on the work. The one module-scope await admitted is the statement await new GuideCommand(…).execute(…) that guide parity prescribes.',
+			suite:
+				'Make this {{name}} callback synchronous and move its awaited work into a beforeAll hook or a case callback: Vitest runs a suite callback while it collects the file, so an async callback holds collection on that work.',
+		},
+	},
+	create(context) {
+		return {
+			AwaitExpression: (node) => reportCollection(context, node),
+			ForOfStatement: (node) => reportCollection(context, node),
+			CallExpression: (node) => reportSuite(context, node),
+		}
+	},
+}
+
 /** Declares the workspace Oxlint plugin. */
 export default {
 	meta: { name: 'policy' },
@@ -2078,9 +2630,12 @@ export default {
 		'no-cross-vue-face': VUE_IMPORT_RULE,
 		'no-host-line-endings': ENDING_RULE,
 		'no-malformed-summary': VOICE_RULE,
+		'no-malformed-title': TITLE_RULE,
 		'no-banned-term': TERM_RULE,
 		'no-malformed-script': SCRIPT_RULE,
 		'no-mutable-property': MUTABLE_RULE,
 		'no-test-helper': HELPER_RULE,
+		'no-branched-case': BRANCH_RULE,
+		'no-collection-await': COLLECTION_RULE,
 	},
 }
