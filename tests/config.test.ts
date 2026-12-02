@@ -2100,13 +2100,11 @@ describe('root configuration', () => {
 		const hasTree = registered.has('tree')
 		const hasDistribution = registered.has('distribution')
 		const hasStudies = registered.has('studies')
-		expect(config).toBe(
-			'vitest run --config vite.config.ts --no-cache --reporter=dot --project config',
-		)
+		expect(config).toBe('vitest run --config vite.config.ts --no-cache --project config')
 		expect(typeof test === 'string' && test.includes('npm run test:config')).toBe(true)
 		expect(distribution).toBe(
 			hasDistribution
-				? 'vitest run --config vite.config.ts --no-cache --reporter=dot --project distribution'
+				? 'vitest run --config vite.config.ts --no-cache --project distribution'
 				: undefined,
 		)
 		expect(typeof test === 'string' && test.includes('test:distribution')).toBe(false)
@@ -2116,7 +2114,7 @@ describe('root configuration', () => {
 		expect(typeof publish === 'string').toBe(manifestPublishes)
 		expect(integration).toBe(
 			hasIntegration
-				? 'vitest run --config vite.config.ts --no-cache --reporter=dot --project integration'
+				? 'vitest run --config vite.config.ts --no-cache --project integration'
 				: undefined,
 		)
 		// The integration seed composes barrels and starts no process, so it runs in
@@ -2133,16 +2131,14 @@ describe('root configuration', () => {
 		// from `test`, because npm never runs a private package's publish lifecycle.
 		expect(conformance).toBe(
 			hasConformance
-				? 'vitest run --config vite.config.ts --no-cache --reporter=dot --project conformance'
+				? 'vitest run --config vite.config.ts --no-cache --project conformance'
 				: undefined,
 		)
 		expect(typeof test === 'string' && test.includes('npm run test:conformance')).toBe(
 			hasConformance,
 		)
 		expect(tree).toBe(
-			hasTree
-				? 'vitest run --config vite.config.ts --no-cache --reporter=dot --project tree'
-				: undefined,
+			hasTree ? 'vitest run --config vite.config.ts --no-cache --project tree' : undefined,
 		)
 		expect(typeof test === 'string' && test.includes('npm run test:tree')).toBe(hasTree)
 		expect(typeof publish === 'string' && publish.includes('npm run test:tree')).toBe(false)
@@ -2171,7 +2167,7 @@ describe('root configuration', () => {
 			}).toStrictEqual({
 				direct,
 				script: hasService
-					? `vitest run --config vite.config.ts --no-cache --reporter=dot --project service:${service}`
+					? `vitest run --config vite.config.ts --no-cache --project service:${service}`
 					: undefined,
 			})
 			expect({
@@ -2185,9 +2181,7 @@ describe('root configuration', () => {
 			})
 		}
 		expect(studies).toBe(
-			hasStudies
-				? 'vitest run --config vite.config.ts --no-cache --reporter=dot --project studies'
-				: undefined,
+			hasStudies ? 'vitest run --config vite.config.ts --no-cache --project studies' : undefined,
 		)
 		// The violations are the scripts other than test:studies that run the studies project; one
 		// assertion reads every script.

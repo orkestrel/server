@@ -127,7 +127,7 @@ Exported from `@orkestrel/scaffold`, and reachable from
 | `SurfaceContract`   | interface | `{ signatures }`                              | Represents one owner's claim with the guide `Signature` cell of each name a Surface row documents. |
 | `SurfaceFinding`    | interface | `{ standing }`                                | Reports a collision's standing against the recorded owner set.                                     |
 | `SurfaceSimilarity` | type      | `'case' \| 'plural' \| 'edit' \| 'signature'` | Names how an added name resembles a name another owner claims.                                     |
-| `SurfaceTransfer`   | interface | `{ name, keeper, item }`                      | Represents a declared transfer of one bare name to the package a roadmap item rules keeps it.      |
+| `SurfaceTransfer`   | interface | `{ name, keeper, roadmap }`                   | Represents a declared transfer of one bare name to the package a roadmap item rules keeps it.      |
 
 #### Constants
 
@@ -136,6 +136,7 @@ Exported from `@orkestrel/scaffold`, and reachable from
 | `APP_BROWSER_DEV_DEPENDENCIES`    | const | `Readonly<Record<string, string>>`                                                                | Lists the development dependencies a private browser application adds.                                                                                                                 |
 | `APP_MATRIX`                      | const | `Readonly<Record<Environment, AppDefinition>>`                                                    | Holds the configuration and runtime-entry settings each private `app` environment contributes, frozen.                                                                                 |
 | `APP_SERVER_DEV_DEPENDENCIES`     | const | `Readonly<Record<string, string>>`                                                                | Lists the development dependencies a private server application adds.                                                                                                                  |
+| `ARTIFACT_DRIFTS`                 | const | `readonly ArtifactDrift[]`                                                                        | Lists the `ArtifactDrift` classifications an audit emits, frozen.                                                                                                                      |
 | `ARTIFACT_GROUPS`                 | const | `readonly ArtifactGroup[]`                                                                        | Lists the `ArtifactGroup` values in plan order, frozen.                                                                                                                                |
 | `ARTIFACT_TEMPLATES`              | const | `ArtifactTemplateSet`                                                                             | Holds formatter-stable template text for source, test, document, guide, and service artifacts.                                                                                         |
 | `AXES`                            | const | `readonly Axis[]`                                                                                 | Lists the axes a browser extension may occupy, frozen.                                                                                                                                 |
@@ -181,6 +182,7 @@ Exported from `@orkestrel/scaffold`, and reachable from
 | `INVALID_PATH_CHARACTER_PATTERN`  | const | `RegExp`                                                                                          | Matches the visible characters a target-relative path and a Markdown path cell both forbid.                                                                                            |
 | `ISOLATION_SETUP_PATH`            | const | `"tests/setupIsolation.ts"`                                                                       | Names the browser-isolation guard module whose presence makes a workspace `isolation`.                                                                                                 |
 | `JOURNEY_CONFIG_PATH`             | const | `"configs/app/vite.journey.config.ts"`                                                            | Names the Vite wrapper whose presence makes a workspace `journey`.                                                                                                                     |
+| `LOOKUPS`                         | const | `readonly Lookup[]`                                                                               | Lists the `Lookup` outcomes a registry check returns, frozen.                                                                                                                          |
 | `MANIFEST_KEY_ORDER`              | const | `readonly string[]`                                                                               | Lists the top-level manifest keys in the order a compiled manifest emits them.                                                                                                         |
 | `MANIFEST_PATH`                   | const | `"package.json"`                                                                                  | Names the manifest path every compiler plan emits with birth ownership.                                                                                                                |
 | `MAX_ARTIFACT_BYTES`              | const | `5242880`                                                                                         | Caps the bytes accepted for one artifact.                                                                                                                                              |
@@ -202,6 +204,7 @@ Exported from `@orkestrel/scaffold`, and reachable from
 | `ORCHESTRATION_PATH_NAMES`        | const | `readonly string[]`                                                                               | Lists the exact root paths that wire an agent bench or own an orchestration directory, frozen.                                                                                         |
 | `ORCHESTRATION_PATH_PREFIXES`     | const | `readonly string[]`                                                                               | Lists the path prefixes whose contents instruct or wire an agent, frozen.                                                                                                              |
 | `ORKESTREL_RANGE_PATTERN`         | const | `RegExp`                                                                                          | Matches the exact caret-pinned pre-1.0 range accepted for an `@orkestrel/*` runtime dependency.                                                                                        |
+| `OWNERSHIPS`                      | const | `readonly Ownership[]`                                                                            | Lists the `Ownership` policies a planned artifact may carry, frozen.                                                                                                                   |
 | `PRINT_WIDTH`                     | const | `100`                                                                                             | Caps the columns one emitted line may occupy, matching `printWidth` in `.oxfmtrc.json`.                                                                                                |
 | `REFERENCE_PATHS`                 | const | `readonly string[]`                                                                               | Lists the reference paths staged for offline reading, frozen.                                                                                                                          |
 | `RELEASE_PROOF_COMMAND`           | const | `"npm run test:distribution -- --mode release"`                                                   | Names the `prepublishOnly` row that runs the packed-package proof against a real registry.                                                                                             |
@@ -401,11 +404,13 @@ Exported from `@orkestrel/scaffold/server`, and reachable from
 
 #### Types
 
-| Name                   | Kind | Signature                                                                                                                                                                                                                 | Summary                                                       |
-| ---------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `MaterializerEventMap` | type | `{ readonly write: readonly [path: string]; readonly remove: readonly [path: string]; readonly finish: readonly [result: MaterializeResult]; readonly error: readonly [error: unknown]; readonly destroy: readonly []; }` | Represents the materializer's observation channel.            |
-| `UpstreamEventMap`     | type | `{ readonly release: readonly [release: Release]; readonly mirror: readonly [mirror: Mirror]; readonly file: readonly [file: HostFile]; readonly error: readonly [error: unknown]; readonly destroy: readonly []; }`      | Represents the upstream reader's observation channel.         |
-| `SurfaceLoader`        | type | `(specifier: string) => unknown`                                                                                                                                                                                          | Loads a module by specifier for validated surface reflection. |
+| Name                    | Kind | Signature                                                                                                                                                                                                                 | Summary                                                         |
+| ----------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `MaterializerEventMap`  | type | `{ readonly write: readonly [path: string]; readonly remove: readonly [path: string]; readonly finish: readonly [result: MaterializeResult]; readonly error: readonly [error: unknown]; readonly destroy: readonly []; }` | Represents the materializer's observation channel.              |
+| `UpstreamEventMap`      | type | `{ readonly release: readonly [release: Release]; readonly mirror: readonly [mirror: Mirror]; readonly file: readonly [file: HostFile]; readonly error: readonly [error: unknown]; readonly destroy: readonly []; }`      | Represents the upstream reader's observation channel.           |
+| `SurfaceLoader`         | type | `(specifier: string) => unknown`                                                                                                                                                                                          | Loads a module by specifier for validated surface reflection.   |
+| `WriteExpectationForm`  | type | `(typeof WRITE_EXPECTATION_FORMS)[number]`                                                                                                                                                                                | Identifies the filesystem form captured in a write expectation. |
+| `WriteTransactionPhase` | type | `(typeof WRITE_TRANSACTION_PHASES)[number]`                                                                                                                                                                               | Identifies the lifecycle phase of a write transaction.          |
 
 #### Interfaces
 
@@ -433,32 +438,34 @@ Exported from `@orkestrel/scaffold/server`, and reachable from
 
 #### Constants
 
-| Name                                | Kind  | Signature                                         | Summary                                                                                               |
-| ----------------------------------- | ----- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `BRANCH_PATTERN`                    | const | `RegExp`                                          | Matches the Git branch syntax the repository endpoint accepts.                                        |
-| `DEFAULT_BRANCH`                    | const | `"main"`                                          | Holds the repository branch a raw content read addresses when a caller names none.                    |
-| `DEFAULT_REGISTRY_BASE`             | const | `"https://registry.npmjs.org"`                    | Holds the registry a version read addresses when a caller names none.                                 |
-| `DEFAULT_REPOSITORY_BASE`           | const | `"https://raw.githubusercontent.com"`             | Holds the raw content host a repository read addresses when a caller names none.                      |
-| `DEFAULT_UPSTREAM_CONCURRENCY`      | const | `6`                                               | Sets the simultaneous upstream requests a reader opens with, under `MAX_UPSTREAM_CONCURRENCY`.        |
-| `DEFAULT_UPSTREAM_RETRIES`          | const | `0`                                               | Sets the retries one upstream request is given when a caller names none.                              |
-| `DEFAULT_UPSTREAM_TIMEOUT`          | const | `10000`                                           | Sets the timeout one upstream request is given when a caller names none, in milliseconds.             |
-| `DIGEST_PATTERN`                    | const | `RegExp`                                          | Matches the exact SHA-256 syntax a digest is stated in: sixty-four lowercase hexadecimal digits.      |
-| `DRIVE_PATTERN`                     | const | `RegExp`                                          | Matches the drive prefix a Windows host path may open with.                                           |
-| `INVALID_SEGMENT_CHARACTER_PATTERN` | const | `RegExp`                                          | Matches the visible characters no host path segment may carry.                                        |
-| `MANIFEST_NAME`                     | const | `"manifest.json"`                                 | Reserves the metadata name a staged vendored host writes at its own root.                             |
-| `MAX_BRANCH_LENGTH`                 | const | `255`                                             | Caps the characters one repository branch may carry.                                                  |
-| `MAX_ENDPOINT_LENGTH`               | const | `2048`                                            | Caps the characters one caller-supplied upstream endpoint may carry.                                  |
-| `MAX_INVENTORY_PATHS`               | const | `100000`                                          | Caps the paths one target's working-tree inventory may report.                                        |
-| `MAX_PATH_DEPTH`                    | const | `64`                                              | Caps the segments one host path may carry.                                                            |
-| `MAX_PATH_SEGMENT_BYTES`            | const | `255`                                             | Caps the UTF-8 bytes one host path segment may encode to.                                             |
-| `MAX_UPSTREAM_CONCURRENCY`          | const | `64`                                              | Caps the simultaneous upstream requests.                                                              |
-| `MAX_UPSTREAM_RETRIES`              | const | `5`                                               | Caps the retries one upstream request may be given after a transport fault.                           |
-| `MAX_UPSTREAM_TIMEOUT`              | const | `300000`                                          | Caps the timeout one upstream request may be given, in milliseconds.                                  |
-| `ORKESTREL_SCOPE`                   | const | `"orkestrel"`                                     | Names the npm scope and repository owner the fleet's packages and sources are published under.        |
-| `PACKUMENT_MEDIA_TYPE`              | const | `"application/vnd.npm.install-v1+json"`           | Names the media type that selects the registry's abbreviated packument.                               |
-| `RESERVED_SEGMENT_PATTERN`          | const | `RegExp`                                          | Matches the Windows device names that stay reserved even when an extension follows.                   |
-| `SCAFFOLD_REPOSITORY`               | const | `"scaffold"`                                      | Names the repository this package's own vendored files are served from.                               |
-| `UNREADABLE_VERSION_NOTE`           | const | `"the answer carries no readable latest version"` | Holds the note a release carries when its packument names no readable version under the `latest` tag. |
+| Name                                | Kind  | Signature                                                 | Summary                                                                                               |
+| ----------------------------------- | ----- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `BRANCH_PATTERN`                    | const | `RegExp`                                                  | Matches the Git branch syntax the repository endpoint accepts.                                        |
+| `DEFAULT_BRANCH`                    | const | `"main"`                                                  | Holds the repository branch a raw content read addresses when a caller names none.                    |
+| `DEFAULT_REGISTRY_BASE`             | const | `"https://registry.npmjs.org"`                            | Holds the registry a version read addresses when a caller names none.                                 |
+| `DEFAULT_REPOSITORY_BASE`           | const | `"https://raw.githubusercontent.com"`                     | Holds the raw content host a repository read addresses when a caller names none.                      |
+| `DEFAULT_UPSTREAM_CONCURRENCY`      | const | `6`                                                       | Sets the simultaneous upstream requests a reader opens with, under `MAX_UPSTREAM_CONCURRENCY`.        |
+| `DEFAULT_UPSTREAM_RETRIES`          | const | `0`                                                       | Sets the retries one upstream request is given when a caller names none.                              |
+| `DEFAULT_UPSTREAM_TIMEOUT`          | const | `10000`                                                   | Sets the timeout one upstream request is given when a caller names none, in milliseconds.             |
+| `DIGEST_PATTERN`                    | const | `RegExp`                                                  | Matches the exact SHA-256 syntax a digest is stated in: sixty-four lowercase hexadecimal digits.      |
+| `DRIVE_PATTERN`                     | const | `RegExp`                                                  | Matches the drive prefix a Windows host path may open with.                                           |
+| `INVALID_SEGMENT_CHARACTER_PATTERN` | const | `RegExp`                                                  | Matches the visible characters no host path segment may carry.                                        |
+| `MANIFEST_NAME`                     | const | `"manifest.json"`                                         | Reserves the metadata name a staged vendored host writes at its own root.                             |
+| `MAX_BRANCH_LENGTH`                 | const | `255`                                                     | Caps the characters one repository branch may carry.                                                  |
+| `MAX_ENDPOINT_LENGTH`               | const | `2048`                                                    | Caps the characters one caller-supplied upstream endpoint may carry.                                  |
+| `MAX_INVENTORY_PATHS`               | const | `100000`                                                  | Caps the paths one target's working-tree inventory may report.                                        |
+| `MAX_PATH_DEPTH`                    | const | `64`                                                      | Caps the segments one host path may carry.                                                            |
+| `MAX_PATH_SEGMENT_BYTES`            | const | `255`                                                     | Caps the UTF-8 bytes one host path segment may encode to.                                             |
+| `MAX_UPSTREAM_CONCURRENCY`          | const | `64`                                                      | Caps the simultaneous upstream requests.                                                              |
+| `MAX_UPSTREAM_RETRIES`              | const | `5`                                                       | Caps the retries one upstream request may be given after a transport fault.                           |
+| `MAX_UPSTREAM_TIMEOUT`              | const | `300000`                                                  | Caps the timeout one upstream request may be given, in milliseconds.                                  |
+| `ORKESTREL_SCOPE`                   | const | `"orkestrel"`                                             | Names the npm scope and repository owner the fleet's packages and sources are published under.        |
+| `PACKUMENT_MEDIA_TYPE`              | const | `"application/vnd.npm.install-v1+json"`                   | Names the media type that selects the registry's abbreviated packument.                               |
+| `RESERVED_SEGMENT_PATTERN`          | const | `RegExp`                                                  | Matches the Windows device names that stay reserved even when an extension follows.                   |
+| `SCAFFOLD_REPOSITORY`               | const | `"scaffold"`                                              | Names the repository this package's own vendored files are served from.                               |
+| `UNREADABLE_VERSION_NOTE`           | const | `"the answer carries no readable latest version"`         | Holds the note a release carries when its packument names no readable version under the `latest` tag. |
+| `WRITE_EXPECTATION_FORMS`           | const | `readonly ["absent", "file", "directory"]`                | Lists the filesystem forms a staged write expectation records before staging.                         |
+| `WRITE_TRANSACTION_PHASES`          | const | `readonly ["open", "committed", "reverted", "discarded"]` | Lists the lifecycle phases a write transaction passes through.                                        |
 
 #### Guards
 
@@ -1543,7 +1550,7 @@ collects the integration suite of the application the Vite mode selects, sets th
 viewport, and receives the values the `CaptureProvided` type of `@orkestrel/capture` declares,
 `variant`, `variants`, and `capture` among them, through the override the factory passes. The
 factory reads the `CAPTURE` variable, and the root configuration reads none. The generated `test:journey` script runs
-`vitest run --config configs/app/vite.journey.config.ts --no-cache --reporter=dot`, and the generated
+`vitest run --config configs/app/vite.journey.config.ts --no-cache`, and the generated
 `test` chain runs it after the application projects only in a private workspace. In a publishing
 workspace, application and journey suites run on demand outside release gates and chains.
 With the journey axis off, the ordinary
@@ -1791,7 +1798,7 @@ application and `test:journey:<framework>`, the same command with `--mode <frame
 app-side browser extension. A private workspace runs them after `npm run test:app` in `test`.
 A publishing workspace keeps those scripts available on demand and invokes neither application
 nor journey suites from its release gates and chains. With `base` unset, the plan omits `test:journey`
-and its `npm run test:journey` chain entry, and the base arrival journey below.
+and its `npm run test:journey` chain entry, and the base arrival journey following.
 
 Scaffold seeds one birth-owned arrival journey per application at
 `tests/app/<application>/integration.test.ts`. The base journey imports `app/browser/main.ts`, and
@@ -1804,7 +1811,7 @@ and places the `<application>-arrival` state in the scoped `pages` directory, an
 `collectCaptureCases`, `buildCaptureDestinations`, `buildCaptureRun`, and `renderCaptureArtifact`
 helpers of `@orkestrel/capture`. The closing case sits in a `journey` block declared after the
 arrival journey's block, so it runs after every journey case declared before it; declare each
-further journey above that block. A journey workspace's `tests/setupBrowser.ts` seed extends
+further journey before that block. A journey workspace's `tests/setupBrowser.ts` seed extends
 `ProvidedContext` with `CaptureProvided` and `TaskMeta` with `CaptureMeta`, and declares the
 `readCaptureFrames` browser command.
 
@@ -2364,7 +2371,7 @@ extras pass through unchanged except for the selected showcase pair. Extras foll
 `ORKESTREL_RANGE_PATTERN`; foreign peers follow `FLOOR_RANGE_PATTERN`.
 
 A browser application with `showcase: true`, including its Vue face, selects exact
-`vite-plugin-singlefile: 2.3.3`, Vite `^8.4.0` from scaffold's manifest, and the npm override
+`vite-plugin-singlefile: 2.3.3`, Vite `^8.4.1` from scaffold's manifest, and the npm override
 `"vite-plugin-singlefile@2.3.3": { "micromatch": "npm:picomatch@2.3.2" }`. This policy applies
 after extras. Online resolution excludes this pair from ordinary foreign-major updates; other
 dependencies retain their usual resolution. Repair preserves each package's runtime or development
@@ -2401,11 +2408,12 @@ row entering or leaving the manifest moves a test rather than passing unnoticed.
 of `STYLES_DEV_DEPENDENCIES`, is a seed as well: it carries the `^1.105.1` range the
 `@orkestrel/veneer` checkout declared on 2026-09-30, and that test names it in the seeded set.
 
-`CAPTURE_DEV_DEPENDENCIES` seeds `@orkestrel/capture` at `^0.0.13`, which exports the
+`CAPTURE_DEV_DEPENDENCIES` seeds `@orkestrel/capture` at `^0.0.16`, which exports the
 `buildCaptureWrapper` factory the seeded journey wrapper calls, only when the blueprint plans a
 journey: the `journey` axis with the base entry or an app-side browser face. `CAPTURE_UPSTREAM` withholds that
-seed from capture itself and its fleet runtime closure: `@orkestrel/contract`,
-`@orkestrel/emitter`, `@orkestrel/process`, `@orkestrel/test`, which capture takes as a peer, and
+seed from capture itself and its fleet runtime closure: `@orkestrel/console`, `@orkestrel/contract`,
+`@orkestrel/emitter`, `@orkestrel/html`, `@orkestrel/markdown`, `@orkestrel/ndjson`,
+`@orkestrel/process`, `@orkestrel/test`, which capture takes as a peer, and
 `@orkestrel/timeout`. The frozen, sorted list
 follows dependencies and peers from capture's installed manifests and moves with the capture
 pin. Scaffold does not install capture; planning proofs cover every listed exclusion and an
@@ -2446,7 +2454,7 @@ The dependency tables select these floors:
 | `oxfmt`                      | `^0.81.0`  | Every workspace                                                |
 | `@microsoft/api-extractor`   | `^7.60.2`  | Declaration builds; uses its bundled TypeScript 6.0.3 engine   |
 | `playwright`                 | `^1.65.1`  | Browser tooling                                                |
-| Vite                         | `^8.4.0`   | Every workspace                                                |
+| Vite                         | `^8.4.1`   | Every workspace                                                |
 | `@types/node`                | `^24.19.4` | Every workspace; generated workspaces support Node `>=22.18.0` |
 
 Node 26 types admit APIs that the supported runtime lacks. Inside the declared major the verbs
@@ -3067,7 +3075,8 @@ nothing to hand back. A blocking question closed the gate; a non-blocking one is
 can describe and declines to create.
 
 The compiler, the materializer, and the upstream reader each publish an emitter; `WriteTransaction`
-publishes none and reports through its return values and its thrown errors. The compiler emits
+publishes none and reports through its `phase` getter (`'open'`, `'committed'`, `'reverted'`, or
+`'discarded'`), its `open` flag, its return values, and its thrown errors. The compiler emits
 `compile`, `audit`, `block`, `error`, and `destroy`; the materializer emits `write`, `remove`,
 `finish`, `error`, and `destroy`; the upstream reader emits `release`, `mirror`, `file`, `error`,
 and `destroy`. Every error raised after construction is emitted on `error` immediately before it is

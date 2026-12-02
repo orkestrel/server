@@ -1,5 +1,6 @@
 import type { PluginOption, UserConfig } from 'vite'
 import { mergeConfig } from 'vite'
+import { createProgressPlugin } from '@orkestrel/test/server'
 import { defineConfig } from 'vitest/config'
 import manifest from './package.json' with { type: 'json' }
 import tsconfig from './tsconfig.json' with { type: 'json' }
@@ -284,6 +285,7 @@ export function probe(override?: UserConfig): UserConfig {
 }
 
 export default defineConfig({
+	plugins: [createProgressPlugin()],
 	resolve,
 	test: {
 		// Vitest 5.0.5 hands cached code to the module runner as bytes, which breaks stack mapping.
