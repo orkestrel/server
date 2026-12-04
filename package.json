@@ -70,20 +70,20 @@
 		"test:setup": "vitest run --config vite.config.ts --no-cache --project setup"
 	},
 	"dependencies": {
-		"@orkestrel/abort": "^0.0.21",
-		"@orkestrel/codec": "^0.0.14",
-		"@orkestrel/contract": "^0.0.28",
-		"@orkestrel/emitter": "^0.0.20",
-		"@orkestrel/router": "^0.0.26",
-		"@orkestrel/timeout": "^0.0.21"
+		"@orkestrel/abort": "^0.0.22",
+		"@orkestrel/codec": "^0.0.17",
+		"@orkestrel/contract": "^0.0.29",
+		"@orkestrel/emitter": "^0.0.21",
+		"@orkestrel/router": "^0.0.27",
+		"@orkestrel/timeout": "^0.0.22"
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.60.2",
 		"@orkestrel/guide": "^0.0.36",
 		"@orkestrel/probe": "^0.0.34",
-		"@orkestrel/scaffold": "^0.0.153",
-		"@orkestrel/sse": "^0.0.18",
-		"@orkestrel/test": "^0.0.52",
+		"@orkestrel/scaffold": "^0.0.155",
+		"@orkestrel/sse": "^0.0.19",
+		"@orkestrel/test": "^0.0.54",
 		"@types/node": "^26.6.11",
 		"oxfmt": "^0.81.0",
 		"oxlint": "^1.96.0",
