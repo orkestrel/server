@@ -41,6 +41,7 @@ import policyPlugin, {
 	FUNCTION_SOURCE_FILES,
 	HIDDEN_RULE,
 	LET_RULE,
+	METHOD_RULE,
 	MOCKING_RULE,
 	MUTABLE_RULE,
 	HELPER_RULE,
@@ -3797,6 +3798,95 @@ createSomething({
 		],
 	})
 
+	tester.run('no-misnamed-method', METHOD_RULE, {
+		valid: [
+			{
+				name: 'accepts a private method named for a lifecycle synonym',
+				filename: 'src/core/Session.ts',
+				code: 'export class Session { #run(): void {} start(): void { this.#run() } }',
+			},
+			{
+				name: 'accepts the bare get and set verbs',
+				filename: 'src/core/Session.ts',
+				code: 'export class Session { get(): number { return 1 } set(): void {} }',
+			},
+			{
+				name: 'accepts the mirrored Web Storage names',
+				filename: 'src/core/Session.ts',
+				code: 'export class Session { getItem(): string { return "" } setItem(): void {} }',
+			},
+			{
+				name: 'accepts a one-word verb that opens with a lifecycle synonym',
+				filename: 'src/core/Session.ts',
+				code: 'export class Session { settle(): void {} getter(): number { return 1 } }',
+			},
+			{
+				name: 'accepts an object-literal method named for a lifecycle synonym',
+				filename: 'src/core/helpers.ts',
+				code: 'export const SESSION = { cancel(): void {} }',
+			},
+			{
+				name: 'accepts a constructor, a getter, and a setter',
+				filename: 'src/core/Session.ts',
+				code: 'export class Session { constructor() {} get value(): number { return 1 } set value(next: number) { void next } }',
+			},
+			{
+				name: 'accepts a computed method key',
+				filename: 'src/core/Session.ts',
+				code: "export class Session { ['run'](): void {} }",
+			},
+			{
+				name: 'accepts a method of an ambient declaration file',
+				filename: 'src/core/types.d.ts',
+				code: 'export declare class Session { run(): void }',
+			},
+		],
+		invalid: [
+			{
+				name: 'rejects cancel [membership: lifecycle synonyms of the fixed vocabulary]',
+				filename: 'src/core/Session.ts',
+				code: 'export class Session { cancel(): void {} }',
+				errors: [{ messageId: 'synonym', data: { name: 'cancel', replacement: 'abort' } }],
+			},
+			{
+				name: 'rejects reset [membership: lifecycle synonyms of the fixed vocabulary]',
+				filename: 'src/core/Session.ts',
+				code: 'export class Session { reset(): void {} }',
+				errors: [{ messageId: 'synonym', data: { name: 'reset', replacement: 'clear' } }],
+			},
+			{
+				name: 'rejects run [membership: lifecycle synonyms of the fixed vocabulary]',
+				filename: 'src/core/Session.ts',
+				code: 'export class Session { static run(): void {} }',
+				errors: [{ messageId: 'synonym', data: { name: 'run', replacement: 'execute' } }],
+			},
+			{
+				name: 'rejects an abstract run [membership: lifecycle synonyms of the fixed vocabulary]',
+				filename: 'src/core/Base.ts',
+				code: 'export abstract class Base { abstract run(): void }',
+				errors: [{ messageId: 'synonym', data: { name: 'run', replacement: 'execute' } }],
+			},
+			{
+				name: 'rejects a get prefix [membership: accessor-prefixed class methods]',
+				filename: 'src/core/Session.ts',
+				code: 'export class Session { getValue(): number { return 1 } }',
+				errors: [{ messageId: 'accessor', data: { name: 'getValue' } }],
+			},
+			{
+				name: 'rejects a set prefix [membership: accessor-prefixed class methods]',
+				filename: 'src/core/Session.ts',
+				code: 'export class Session { setValue(next: number): void { void next } }',
+				errors: [{ messageId: 'accessor', data: { name: 'setValue' } }],
+			},
+			{
+				name: 'rejects a method of a class expression [membership: lifecycle synonyms of the fixed vocabulary]',
+				filename: 'src/core/helpers.ts',
+				code: 'export const SESSION = class { run(): void {} }',
+				errors: [{ messageId: 'synonym', data: { name: 'run', replacement: 'execute' } }],
+			},
+		],
+	})
+
 	tester.run('no-malformed-summary', VOICE_RULE, {
 		valid: [
 			{
@@ -5742,6 +5832,7 @@ createSomething({
 			['policy/no-host-line-endings', POLICY_ENDING_GLOBS, []],
 			['policy/no-misplaced-type', POLICY_PLACEMENT_GLOBS, []],
 			['policy/no-mutable-property', POLICY_PLACEMENT_GLOBS, []],
+			['policy/no-misnamed-method', POLICY_PLACEMENT_GLOBS, []],
 		]
 		expect(inspectPolicyBindings(parsed, bindings)).toEqual([])
 		// The control: the title override keeps its files and loses every rule, and the title rule moves
@@ -5822,6 +5913,7 @@ createSomething({
 		expect(declared).toContain('no-cross-vue-face')
 		expect(declared).toContain('no-malformed-script')
 		expect(declared).toContain('no-mutable-property')
+		expect(declared).toContain('no-misnamed-method')
 		expect(declared).toContain('no-test-helper')
 		expect(declared).toContain('no-malformed-title')
 		expect(declared).toContain('no-branched-case')
@@ -5930,6 +6022,18 @@ createSomething({
 					'void ParameterMember',
 					'void PublicMember',
 					'void OuterFunction',
+				].join('\n'),
+			)
+			// Each method name the fixed vocabulary refuses draws one diagnostic, so the file draws four.
+			scratch.write(
+				'src/violations/Session.ts',
+				[
+					'export class Session {',
+					'\tcancel(): void {}',
+					'\treset(): void {}',
+					'\trun(): void {}',
+					'\tgetValue(): number { return 1 }',
+					'}',
 				].join('\n'),
 			)
 			scratch.write(
@@ -6202,7 +6306,10 @@ createSomething({
 					'/** Holds one runtime-private value. */',
 					'export class CleanMember {',
 					'\t#value = 1',
-					'\tvalue(): number { return this.#value }',
+					'\tvalue(): number { return this.#run() }',
+					'\tgetItem(key: string): string { return key }',
+					'\tget size(): number { return this.#value }',
+					'\t#run(): number { return this.#value }',
 					'}',
 				].join('\n'),
 			)
@@ -6315,6 +6422,7 @@ createSomething({
 					filename: '.agents/skills/sample/scripts/malformed.ts',
 				},
 				{ code: 'policy(no-mutable-property)', filename: 'src/violations/types.ts' },
+				{ code: 'policy(no-misnamed-method)', filename: 'src/violations/Session.ts' },
 				{ code: 'eslint(no-restricted-imports)', filename: 'tests/setup.ts' },
 				{ code: 'eslint(no-restricted-imports)', filename: 'tests/setupBrowser.ts' },
 				{ code: 'eslint(no-restricted-imports)', filename: 'tests/setupIsolation.ts' },
@@ -6411,6 +6519,13 @@ createSomething({
 						`policy(no-mutable-property) ${normalizePolicyFilename(comparisonRoot, 'src/violations/types.ts')}`,
 				),
 			).toHaveLength(2)
+			expect(
+				violationCodes.filter(
+					(code) =>
+						code ===
+						`policy(no-misnamed-method) ${normalizePolicyFilename(comparisonRoot, 'src/violations/Session.ts')}`,
+				),
+			).toHaveLength(4)
 			// The fences replace only the restriction of the files they name: a setup module that
 			// imports a Node module or a vitest helper the law admits, a browser-enabled helper module
 			// the law admits, and a setup proof that registers tests all draw the root arrival

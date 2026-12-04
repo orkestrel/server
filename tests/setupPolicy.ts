@@ -41,11 +41,12 @@ import { basename, dirname, join, matchesGlob, relative as relativePath, resolve
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { parseAst, parseSync } from 'vite'
-import { stripPolicyCode, textToPolicyHits } from '../configs/policy.js'
+import { blankPolicyText, stripPolicyCode, textToPolicyHits } from '../configs/policy.js'
 
 /** Names a rule the fleet sweep decides from workspace text and paths. */
 export type PolicyRule =
 	| 'bridge'
+	| 'contract'
 	| 'dist'
 	| 'mirror'
 	| 'permission'
@@ -592,6 +593,24 @@ export const POLICY_LAZY_CASES: readonly PolicyLazyCase[] = Object.freeze([
 		],
 	),
 	...createPolicyLazyCases(
+		'inspectPolicyCampaignPaths',
+		(list: string[]) => inspectPolicyCampaignPaths(list).map(({ path }) => path),
+		{
+			valid: () => 'tests/src/core/phase2.test.ts',
+			refusal: () => Object.getOwnPropertyDescriptor(POLICY_REFUSALS, 'symbol')?.value,
+		},
+		[
+			[POLICY_LAZY_SHAPES.empty, 'return []', []],
+			[POLICY_LAZY_SHAPES.dense, 'return ["tests/src/core/phase2.test.ts"]', [0]],
+			[POLICY_LAZY_SHAPES.hole, 'throw TypeError', []],
+			[POLICY_LAZY_SHAPES.holeFailure, 'throw TypeError', []],
+			[POLICY_LAZY_SHAPES.failureFirst, 'throw RangeError', [0]],
+			[POLICY_LAZY_SHAPES.refusalFirst, 'throw TypeError', [0]],
+			[POLICY_LAZY_SHAPES.holeBetween, 'throw TypeError', [0]],
+			[POLICY_LAZY_SHAPES.unlisted, 'throw TypeError', []],
+		],
+	),
+	...createPolicyLazyCases(
 		'inspectPolicyWiring rules',
 		(list: string[]) => inspectPolicyWiring({}, list, []),
 		{
@@ -941,6 +960,48 @@ export const POLICY_TESTS_SOURCE_GLOB = 'tests/**/*.{ts,mts,cts,tsx}'
 
 /** Matches the mirrored module-test population inspected under either workspace axis. */
 export const POLICY_TEST_GLOB = 'tests/{app,src}/**/*.test.ts'
+
+/** Matches every test and bench file the campaign-name sweep reads under the tests tree. */
+export const POLICY_CAMPAIGN_GLOB = 'tests/**/*.{test,bench}.ts'
+
+/**
+ * Matches a path segment that opens with a campaign stage name, such as `step2`, `wave3`, or `m4`,
+ * followed by a dot, an underscore, a hyphen, or the segment's end.
+ */
+export const POLICY_CAMPAIGN_PATTERN = /^(?:step|phase|wave|milestone|m)\d+(?=[._-]|$)/iu
+
+/** Names the correction a test or bench file named for a campaign stage receives. */
+export const POLICY_CAMPAIGN_MESSAGE =
+	'test file name opens with a campaign stage name: name the file for the module or scope it proves, and keep the stage in the commit message'
+
+/** Matches the source files the contract sweep reads: classes and the types files beside them. */
+export const POLICY_CONTRACT_GLOB = '{app,src}/**/*.ts'
+
+/** Matches the workspace-relative path of an implementation file under an environment root. */
+export const POLICY_CONTRACT_FILE_PATTERN = /^(?:src|app)\/[^/]+\/(?:.+\/)?[A-Z][A-Za-z0-9]*\.ts$/u
+
+/** Matches an exported class declaration at the start of a line, capturing its name. */
+export const POLICY_CONTRACT_CLASS_PATTERN =
+	/^export\s+(?:abstract\s+)?class\s+([A-Z][A-Za-z0-9]*)/gmu
+
+/** Matches a comment or a string literal, whose brackets a class header scan skips. */
+export const POLICY_HEADER_SKIP_PATTERN =
+	/\/\/[^\n]*|\/\*[\s\S]*?\*\/|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/gu
+
+/** Matches the tokens a class header nests through: an arrow, an angle bracket, and each bracket. */
+export const POLICY_HEADER_TOKEN_PATTERN = /=>|[<>()[\]{}]/gu
+
+/** Maps each class header token to the depth it adds; an arrow and any other token add none. */
+export const POLICY_HEADER_DEPTHS: Readonly<Record<string, number>> = Object.freeze({
+	'<': 1,
+	'(': 1,
+	'[': 1,
+	'{': 1,
+	'>': -1,
+	')': -1,
+	']': -1,
+	'}': -1,
+})
 
 // Compose suppression tokens so the instrument does not report its own definitions or controls.
 export const POLICY_SUPPRESSION_DIRECTIVE = ['oxlint', '-disable'].join('')
@@ -1292,13 +1353,34 @@ export function inspectPolicyMirrorPaths(
 }
 
 /**
+ * Inspects test and bench paths for a file name that opens with a campaign stage name.
+ *
+ * @param paths - The workspace-relative test and bench paths to inspect.
+ * @returns One mirror violation per path whose file name opens with a stage name, in path order.
+ */
+export function inspectPolicyCampaignPaths(paths: readonly string[]): readonly PolicyViolation[] {
+	// The mapper runs on each entry as the iterator yields it, so a hole reaches normalization as
+	// `undefined` and no entry after a failing one is read, as in the mirror reader.
+	return Iterator.from(paths)
+		.flatMap((entry) => {
+			const path = normalizePolicyPath(entry)
+			return POLICY_CAMPAIGN_PATTERN.test(basename(path))
+				? [createPolicyViolation('mirror', path, POLICY_CAMPAIGN_MESSAGE)]
+				: []
+		})
+		.toArray()
+}
+
+/**
  * Inspects every mirrored module test beneath one workspace.
  *
  * @param root - The workspace root to inspect.
- * @returns Every missing mirror violation in test-path order.
+ * @returns Every missing mirror violation in test-path order, then every setup, placement, and
+ * campaign-name violation.
  */
 export function inspectPolicyMirrors(root: string): readonly PolicyViolation[] {
 	const tests = globSync(POLICY_TEST_GLOB, { cwd: root }).sort().map(normalizePolicyPath)
+	const campaigns = globSync(POLICY_CAMPAIGN_GLOB, { cwd: root }).sort().map(normalizePolicyPath)
 	const modules = new Set([
 		...globSync(POLICY_MODULE_GLOB, { cwd: root }).sort().map(normalizePolicyPath),
 		...globSync(POLICY_TESTS_MODULE_GLOB, { cwd: root }).sort().map(normalizePolicyPath),
@@ -1307,6 +1389,7 @@ export function inspectPolicyMirrors(root: string): readonly PolicyViolation[] {
 		...inspectPolicyMirrorPaths(tests, modules),
 		...inspectPolicySetup(root),
 		...inspectPolicyInfrastructure(root),
+		...inspectPolicyCampaignPaths(campaigns),
 	]
 }
 
@@ -4314,11 +4397,158 @@ export function inspectPolicySurface(root: string): readonly PolicyViolation[] {
 }
 
 /**
+ * Extracts the header of the class declared at an offset, up to its body's opening brace.
+ *
+ * @remarks
+ * The scan skips comments and string literals and balances angle brackets, parentheses, square
+ * brackets, and braces, reading an arrow as no angle bracket, so a brace inside a type argument or a
+ * default ends no header.
+ *
+ * @param text - The source text holding the class.
+ * @param start - The offset the class declaration starts at.
+ * @returns The text from the offset to the body's opening brace, or to the end where no body opens.
+ */
+export function extractPolicyClassHeader(text: string, start: number): string {
+	const rest = text.slice(start)
+	const blanked = rest.replace(POLICY_HEADER_SKIP_PATTERN, blankPolicyText)
+	const tokens = [...blanked.matchAll(POLICY_HEADER_TOKEN_PATTERN)]
+	const texts = tokens.map((token) => token[0])
+	const body = tokens.find((_token, index) => matchesPolicyBody(texts.slice(0, index + 1)))
+	return body === undefined ? rest : rest.slice(0, body.index)
+}
+
+/**
+ * Reports whether the last of a class header's tokens opens the class body.
+ *
+ * @param tokens - The header tokens from the class keyword through the token to judge.
+ * @returns True if the last token is a brace that every earlier token balances; false otherwise.
+ */
+export function matchesPolicyBody(tokens: readonly string[]): boolean {
+	const prior = tokens.slice(0, -1).map((token) => POLICY_HEADER_DEPTHS[token] ?? 0)
+	return tokens.at(-1) === '{' && prior.reduce((total, step) => total + step, 0) === 0
+}
+
+/**
+ * Removes every balanced angle-bracket span from code, innermost first, at any nesting depth.
+ *
+ * @remarks
+ * An arrow reads as no angle bracket, so a function type inside a type argument leaves no bracket
+ * behind.
+ *
+ * @param code - Code with comments and string literals already blanked.
+ * @returns The code with its type parameters and type arguments removed.
+ */
+export function stripPolicyTypeArguments(code: string): string {
+	const stripped = code.replace(/=>/gu, '  ').replace(/<[^<>]*>/gu, '')
+	return stripped === code ? code : stripPolicyTypeArguments(stripped)
+}
+
+/**
+ * Extracts the interface names a class header's `implements` clause lists at its top level.
+ *
+ * @remarks
+ * The scan blanks comments and string literals and removes type parameters and type arguments
+ * first, so `implements Box<SessionInterface>` lists `Box` alone.
+ *
+ * @param header - A class header up to its body's opening brace.
+ * @returns The trailing identifier of each implemented entry in order (resolving a qualified
+ * reference such as `contract.SessionInterface` to `SessionInterface`), or none where the header
+ * implements nothing.
+ */
+export function extractPolicyInterfaces(header: string): readonly string[] {
+	const blanked = header.replace(POLICY_HEADER_SKIP_PATTERN, blankPolicyText)
+	const clause = /\bimplements\b([\s\S]*)$/u.exec(stripPolicyTypeArguments(blanked))?.[1]
+	if (clause === undefined) return []
+	return clause.split(',').flatMap((entry) => {
+		const identifier = /^(?:[A-Za-z_$][\w$]*\s*\.\s*)*([A-Za-z_$][\w$]*)/u.exec(entry.trim())?.[1]
+		return identifier === undefined ? [] : [identifier]
+	})
+}
+
+/**
+ * Lists the types files an implementation file reads its contract from, nearest first.
+ *
+ * @param path - The workspace-relative implementation path, such as `src/server/stores/Ledger.ts`.
+ * @returns The `types.ts` path of the file's directory and of each ancestor up to its environment
+ * root, or none where the path sits under no environment root.
+ */
+export function pathToPolicyContractTypes(path: string): readonly string[] {
+	const segments = normalizePolicyPath(path).split('/')
+	const root = segments[0]
+	if (root === undefined || segments.length < 3) return []
+	const folders = segments.slice(1, -1)
+	const paths = folders.map((folder, index) => [root, ...folders.slice(0, index), folder].join('/'))
+	return paths.map((directory) => `${directory}/types.ts`).toReversed()
+}
+
+/**
+ * Describes the correction an exported class receives when it omits its paired interface.
+ *
+ * @param name - The class name.
+ * @param types - The workspace-relative types file that declares the paired interface.
+ * @returns The refusal text naming the interface and its types file.
+ */
+export function describePolicyContract(name: string, types: string): string {
+	return `exported class ${name} implements no ${name}Interface, which ${types} declares: add implements ${name}Interface to the class header`
+}
+
+/**
+ * Inspects implementation sources for an exported class that omits the interface its types file
+ * pairs with it.
+ *
+ * @remarks
+ * A class named `NAME` in a PascalCase file under `src/<environment>` or `app/<environment>` pairs
+ * with `NAMEInterface` when the `types.ts` of its directory or of an ancestor up to that environment
+ * root exports the interface. A class with no paired interface passes.
+ *
+ * @param sources - The implementation files and the types files beside them, by workspace path.
+ * @returns One contract violation per unpaired class, in source order, with its one-based line.
+ */
+export function inspectPolicyContractSources(
+	sources: readonly PolicySource[],
+): readonly PolicyViolation[] {
+	const files = new Map(
+		sources.map((source): [string, string] => [normalizePolicyPath(source.path), source.content]),
+	)
+	return [...files].flatMap(([path, content]) => {
+		if (!POLICY_CONTRACT_FILE_PATTERN.test(path)) return []
+		return [...content.matchAll(POLICY_CONTRACT_CLASS_PATTERN)].flatMap((match) => {
+			const name = match[1]
+			if (name === undefined) return []
+			const declaration = new RegExp(`export\\s+interface\\s+${name}Interface\\b`, 'u')
+			const candidates = pathToPolicyContractTypes(path)
+			const types = candidates.find((entry) => declaration.test(files.get(entry) ?? ''))
+			if (types === undefined) return []
+			const header = extractPolicyClassHeader(content, match.index)
+			if (extractPolicyInterfaces(header).includes(`${name}Interface`)) return []
+			const line = content.slice(0, match.index).split(/\r\n|\n/u).length
+			return [createPolicyViolation('contract', path, describePolicyContract(name, types), line)]
+		})
+	})
+}
+
+/**
+ * Inspects every implementation file beneath one workspace for an omitted paired interface.
+ *
+ * @param root - The workspace root to inspect.
+ * @returns Every contract violation, in path order.
+ */
+export function inspectPolicyContracts(root: string): readonly PolicyViolation[] {
+	const paths = globSync(POLICY_CONTRACT_GLOB, { cwd: root })
+		.map(normalizePolicyPath)
+		.filter((path) => POLICY_CONTRACT_FILE_PATTERN.test(path) || basename(path) === 'types.ts')
+		.sort()
+	return inspectPolicyContractSources(
+		paths.map((path) => ({ path, content: readFileSync(join(root, path), 'utf8') })),
+	)
+}
+
+/**
  * Inspects every policy rule across one workspace.
  *
  * @param root - The workspace root to inspect.
  * @returns Every mirror, suppression, dist import, text, skill, bridge, portability, permission,
- * prose, and surface violation.
+ * prose, surface, and contract violation.
  */
 export function inspectPolicyWorkspace(root: string): readonly PolicyViolation[] {
 	return [
@@ -4332,6 +4562,7 @@ export function inspectPolicyWorkspace(root: string): readonly PolicyViolation[]
 		...inspectPolicySettings(root),
 		...inspectPolicyProse(root),
 		...inspectPolicySurface(root),
+		...inspectPolicyContracts(root),
 	]
 }
 
@@ -4621,6 +4852,242 @@ export const INFRASTRUCTURE_POLICY_CONTROLS: readonly PolicyControl[] = Object.f
 				content: 'export interface Shape {\n\treadonly value: number\n}\n',
 			},
 			{ path: 'tests/setupTiming.bench.ts', content: 'export const TIMING = 1\n' },
+		],
+		violations: [],
+	},
+])
+
+/** Lists campaign test-name controls and their expected mirror readings. */
+export const CAMPAIGN_POLICY_CONTROLS: readonly PolicyControl[] = Object.freeze([
+	{
+		label: 'rejects a test named for a campaign phase',
+		membership: 'test and bench files whose names open with a campaign stage name',
+		rule: 'mirror',
+		files: [
+			{ path: 'src/core/phase2.ts', content: 'export {}\n' },
+			{ path: 'tests/src/core/phase2.test.ts', content: '' },
+		],
+		violations: [
+			{ rule: 'mirror', path: 'tests/src/core/phase2.test.ts', message: POLICY_CAMPAIGN_MESSAGE },
+		],
+	},
+	{
+		label: 'rejects a test named for a campaign milestone abbreviation',
+		membership: 'test and bench files whose names open with a campaign stage name',
+		rule: 'mirror',
+		files: [
+			{ path: 'src/core/m3.ts', content: 'export {}\n' },
+			{ path: 'tests/src/core/m3.test.ts', content: '' },
+		],
+		violations: [
+			{ rule: 'mirror', path: 'tests/src/core/m3.test.ts', message: POLICY_CAMPAIGN_MESSAGE },
+		],
+	},
+	{
+		label: 'rejects a test named for a campaign phase and a qualifier after an underscore',
+		membership: 'test and bench files whose names open with a campaign stage name',
+		rule: 'mirror',
+		files: [
+			{ path: 'src/core/phase2_cache.ts', content: 'export {}\n' },
+			{ path: 'tests/src/core/phase2_cache.test.ts', content: '' },
+		],
+		violations: [
+			{
+				rule: 'mirror',
+				path: 'tests/src/core/phase2_cache.test.ts',
+				message: POLICY_CAMPAIGN_MESSAGE,
+			},
+		],
+	},
+	{
+		label: 'admits a module name that opens with a stage word, a digit, and a letter',
+		membership: 'test and bench files whose names open with a campaign stage name',
+		rule: 'mirror',
+		files: [
+			{ path: 'src/core/Wave2D.ts', content: 'export {}\n' },
+			{ path: 'tests/src/core/Wave2D.test.ts', content: '' },
+		],
+		violations: [],
+	},
+	{
+		label: 'admits a module name that opens with a letter and a digit',
+		membership: 'test and bench files whose names open with a campaign stage name',
+		rule: 'mirror',
+		files: [
+			{ path: 'src/core/M3UParser.ts', content: 'export {}\n' },
+			{ path: 'tests/src/core/M3UParser.test.ts', content: '' },
+		],
+		violations: [],
+	},
+])
+
+/** Lists the interface-contract controls and their expected contract readings. */
+export const CONTRACT_POLICY_CONTROLS: readonly PolicyControl[] = Object.freeze([
+	{
+		label: 'rejects a class whose sibling types file pairs an interface it omits',
+		membership: 'exported classes in implementation files under an environment root',
+		rule: 'contract',
+		files: [
+			{
+				path: 'src/core/types.ts',
+				content: 'export interface SessionInterface {\n\treadonly id: string\n}\n',
+			},
+			{
+				path: 'src/core/Session.ts',
+				content: "export class Session {\n\treadonly id = 'a'\n}\n",
+			},
+		],
+		violations: [
+			{
+				rule: 'contract',
+				path: 'src/core/Session.ts',
+				line: 1,
+				message: describePolicyContract('Session', 'src/core/types.ts'),
+			},
+		],
+	},
+	{
+		label: 'rejects a class whose ancestor types file pairs an interface it omits',
+		membership: 'types files from the class directory up to its environment root',
+		rule: 'contract',
+		files: [
+			{
+				path: 'src/server/types.ts',
+				content: 'export interface LedgerInterface {\n\treadonly size: number\n}\n',
+			},
+			{
+				path: 'src/server/ledgers/Ledger.ts',
+				content: '/** Holds the entries. */\nexport class Ledger {\n\treadonly size = 0\n}\n',
+			},
+		],
+		violations: [
+			{
+				rule: 'contract',
+				path: 'src/server/ledgers/Ledger.ts',
+				line: 2,
+				message: describePolicyContract('Ledger', 'src/server/types.ts'),
+			},
+		],
+	},
+	{
+		label: 'rejects a class that names its paired interface only inside a type argument',
+		membership: 'implements clauses whose entries carry type arguments',
+		rule: 'contract',
+		files: [
+			{
+				path: 'src/core/types.ts',
+				content: [
+					'export interface SessionInterface {',
+					'\treadonly id: string',
+					'}',
+					'export interface Box<T> {',
+					'\treadonly value: T',
+					'}',
+					'',
+				].join('\n'),
+			},
+			{
+				path: 'src/core/Session.ts',
+				content: [
+					'export class Session implements Box<SessionInterface> {',
+					"\treadonly value = { id: 'a' }",
+					'}',
+					'',
+				].join('\n'),
+			},
+		],
+		violations: [
+			{
+				rule: 'contract',
+				path: 'src/core/Session.ts',
+				line: 1,
+				message: describePolicyContract('Session', 'src/core/types.ts'),
+			},
+		],
+	},
+	{
+		label: 'rejects a class that names its paired interface after a type-argument comma',
+		membership: 'implements clauses carrying multi-parameter type arguments',
+		rule: 'contract',
+		files: [
+			{
+				path: 'src/core/types.ts',
+				content: 'export interface SessionInterface {\n\treadonly id: string\n}\n',
+			},
+			{
+				path: 'src/core/Session.ts',
+				content: [
+					"import type * as contract from './types.js'",
+					'',
+					'export class Session implements Map<string, contract.SessionInterface> {',
+					"\treadonly value = { id: 'a' }",
+					'}',
+					'',
+				].join('\n'),
+			},
+		],
+		violations: [
+			{
+				rule: 'contract',
+				path: 'src/core/Session.ts',
+				line: 3,
+				message: describePolicyContract('Session', 'src/core/types.ts'),
+			},
+		],
+	},
+	{
+		label: 'admits a class that implements its paired interface through a namespace import',
+		membership: 'implements clauses carrying qualified interface names',
+		rule: 'contract',
+		files: [
+			{
+				path: 'src/core/types.ts',
+				content: 'export interface SessionInterface {\n\treadonly id: string\n}\n',
+			},
+			{
+				path: 'src/core/Session.ts',
+				content:
+					"import type * as contract from './types.js'\n\nexport class Session implements contract.SessionInterface {\n\treadonly id = 'a'\n}\n",
+			},
+		],
+		violations: [],
+	},
+	{
+		label: 'admits a class whose multiline header implements its paired interface',
+		membership: 'class headers spanning type parameters, arrows, and braces',
+		rule: 'contract',
+		files: [
+			{
+				path: 'src/core/types.ts',
+				content: 'export interface CacheInterface<T> {\n\treadonly value: T | undefined\n}\n',
+			},
+			{
+				path: 'src/core/Cache.ts',
+				content: [
+					'export class Cache<',
+					'\tT extends Readonly<{ read: () => string }>,',
+					'>',
+					'\t// A brace in a comment opens no body {',
+					'\timplements CacheInterface<T>',
+					'{',
+					'\treadonly value: T | undefined = undefined',
+					'}',
+					'',
+				].join('\n'),
+			},
+		],
+		violations: [],
+	},
+	{
+		label: 'admits a class with no paired interface',
+		membership: 'exported classes whose types files declare no interface named for them',
+		rule: 'contract',
+		files: [
+			{
+				path: 'src/core/types.ts',
+				content: 'export interface StoreOptions {\n\treadonly size: number\n}\n',
+			},
+			{ path: 'src/core/Store.ts', content: 'export class Store {}\n' },
 		],
 		violations: [],
 	},

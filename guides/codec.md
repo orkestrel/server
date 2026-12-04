@@ -8,13 +8,19 @@
 A coding is a spec-named, stateless mapping with one canonical spelling per input, written as an
 `encode*` that produces only the canonical form, a `decode*` that accepts exactly that form and
 answers `undefined` for everything else, and an `is*` guard that names the exact set the partial
-direction accepts. Every function but `decodeUTF8` is pure ES: no `atob` / `btoa`, no `Buffer`, no
-`TextEncoder` / `TextDecoder`, no `node:*`. `decodeUTF8` hands its bytes to the host's fatal
-`TextDecoder`. Runtime type tests come from `@orkestrel/contract`. Totality is implemented rather
-than caught: codec ships no error type, no options bag, no class, and no type of its own. It is
-not a formats package — it does not compress, frame a stream, escape a document, map values into a
-store, or read JSON. Source: [`src/core`](../src/core), published through
-`@orkestrel/codec` with a runtime dependency on `@orkestrel/contract`.
+direction accepts. Three host objects stand behind the faces. `TextEncoder` stands behind
+`encodeUTF8` for a text longer than 43 code units; a shorter text takes the function's own counted
+walk, which the 2026-12-03 fresh-process probe reads faster at those lengths. The fatal `utf-8` `TextDecoder` stands behind `decodeUTF8`, and behind `encodeBase64`,
+`encodeBase64URL`, and `encodeHex`, which hand it the ASCII codes they write. The fatal `utf-16le`
+`TextDecoder` stands behind `decodeUTF16LE`, `decodeLatin1`, and `decodeWindows1252`. `isUTF8`,
+`isWindows1252`, and `isUTF16LE` reach those decoders through the function each one asks, and every
+other face is plain ECMAScript. No face calls `atob`, `btoa`, `Buffer`, or a `node:*` module.
+Runtime type tests come from `@orkestrel/contract`. Every face is total: codec ships no error type,
+no options bag, no class, and no type of its own, and `decodeUTF8` and `decodeUTF16LE` answer
+`undefined` where the host decoder throws. It is not a formats package — it does not compress,
+frame a stream, escape a document, map values into a store, or read JSON. Source:
+[`src/core`](../src/core), published through `@orkestrel/codec` with a runtime dependency on
+`@orkestrel/contract`.
 
 ## The families
 
@@ -61,8 +67,8 @@ produces the bytes has measured nothing.
 
 The RFC 4648 faces: the codings from [`helpers.ts`](../src/core/helpers.ts) and the guards from
 [`validators.ts`](../src/core/validators.ts). `Base64` names the §4 coding, `Base64URL` the §5 one,
-and `Hex` the §8 one; the alphabets and the reverse lookups behind them are module data, not public
-API, because publishing an alphabet invites hand-rolling the coding it belongs to.
+and `Hex` the §8 one; the alphabets behind them are module data, not public API, because publishing
+an alphabet invites hand-rolling the coding it belongs to.
 
 | Name              | Kind     | Signature                                                | Summary                                                                                                                                                                                                                                                                            |
 | ----------------- | -------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -104,8 +110,9 @@ The charset faces, whose wire form is bytes rather than text: the codings from
 [`helpers.ts`](../src/core/helpers.ts) and the guards from
 [`validators.ts`](../src/core/validators.ts). `UTF8` names the RFC 3629 coding, `Latin1` the
 ISO/IEC 8859-1 one, `Windows1252` the code page, and `UTF16LE` the little-endian UTF-16 form.
-`WINDOWS_1252_HIGH` — the written-out 0x80-0x9F table `encodeWindows1252` and `decodeWindows1252`
-read — is module data rather than public API, for the reason the Base64 alphabets are.
+`WINDOWS_1252_HIGH`, the written-out 0x80-0x9F table `decodeWindows1252` reads, and
+`WINDOWS_1252_BYTES`, its written-out inverse that `encodeWindows1252` reads, are module data rather
+than public API, for the reason the Base64 alphabets are.
 
 | Name                | Kind     | Signature                                                | Summary                                                                                                                                                                                                                                                                                                                                |
 | ------------------- | -------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -126,8 +133,9 @@ read — is module data rather than public API, for the reason the Base64 alphab
 
 The marks module, [`marks/constants.ts`](../src/core/marks/constants.ts), holds the byte order mark a
 consumer writes or strips around a coding. `BOM` is the one public constant in this package, kept
-in its own module so the lookup tables behind the codings stay module data. The
-[BOM stance](#the-bom-stance) states how each charset face carries it.
+in its own module so the alphabets, the Base64 value tables, the Windows-1252 tables, and the host
+encoder and decoders behind the codings stay module data. The [BOM stance](#the-bom-stance) states how each charset face
+carries it.
 
 | Name  | Kind  | Signature  | Summary                                                       |
 | ----- | ----- | ---------- | ------------------------------------------------------------- |
@@ -484,51 +492,72 @@ measureUTF8('\ud800') // undefined — ill-formed text has no UTF-8 spelling
   the undefined code-page slots, the odd length, and the unpaired surrogates — each pinned against
   both its decoder and its guard.
 
-  The platform's own codings run as oracles over the populations they agree on, each one probed
-  before a sweep was written to it. `decodeUTF16LE` is held against a fatal `TextDecoder` carrying
-  `ignoreBOM` over the whole two-byte space, `encodeUTF8` against `TextEncoder` over the well-formed
-  texts, and `decodeWindows1252` against the WHATWG index over the bytes that index and this coding
-  both define. `decodeLatin1` is held against `String.fromCharCode` rather than against the `latin1`
-  label, and an assertion pins the label's disagreement to the 0x80-0x9F band so a later reader
-  cannot quietly adopt it as the oracle.
+  `encodeUTF8`, `decodeUTF8`, and `decodeUTF16LE` call host objects, so a platform oracle there
+  would compare the host with itself. Each is held instead against the walk it shipped in an earlier
+  release, kept in `tests/setup.ts`, which reads no platform object: `decodeUTF8` and
+  `decodeUTF16LE` over the whole two-byte space and the written-out refusal rows, `decodeUTF8` over
+  every single byte too, and `encodeUTF8` over the well-formed texts. Three platform readings run as
+  oracles over the populations they agree on. `decodeWindows1252` is held against the WHATWG index
+  over the bytes that index and this coding both define, and `encodeWindows1252` writes each of
+  those characters back to the byte the index names. `decodeLatin1` is held against
+  `String.fromCharCode` rather than against the `latin1` label, and an assertion pins the label's
+  disagreement to the 0x80-0x9F band so a later reader cannot quietly adopt it as the oracle.
 
-  Further sweeps reach the multi-byte defects a two-byte space cannot present. The embedded
-  sweep wraps every byte pair as `41 b1 b2 41`, which moves each pair into the middle of a buffer
-  the decoder has already started walking. The mutation sweep takes the canonical encoding of each
-  boundary code point and substitutes every byte position through all 256 values, which reaches the
-  overlong spellings of a four-byte code point and the encoded surrogates that sit one lead byte
-  from a canonical U+D7FF. Each runs against the same oracle.
+  Further sweeps reach the multi-byte defects a two-byte space cannot present, each holding
+  `decodeUTF8` against the walk it shipped in codec 0.0.12. The embedded sweep wraps every byte
+  pair as `41 b1 b2 41`, which moves each pair into the middle of a buffer the decoder has already
+  started walking. The mutation sweep takes the canonical encoding of each boundary code point and
+  substitutes every byte position through all 256 values, which reaches the overlong spellings of a
+  four-byte code point and the encoded surrogates that sit one lead byte from a canonical U+D7FF.
 
-  `decodeUTF8` delegates to the host's decoder, so its oracle is the walk it shipped in codec
-  0.0.12, which reads no platform table: the two-byte, embedded, and boundary-mutation sweeps hold
-  it against that walk, and so does a seeded differential over random byte buffers and over
+  A seeded differential holds `decodeUTF8` against the same walk over random byte buffers and over
   mutations of seeded well-formed text, with zero differences allowed. Two controls run beside the
   differential, a fatal decoder that strips a leading BOM and a decoder that replaces instead of
-  refusing, and each must disagree with the walk somewhere in the population. Named cases pin the
-  BOM leading and mid-stream, U+0000, U+FFFE, and U+FFFF, each refusal edge beside its admitted
-  neighbour, truncation at every width, a subarray at a nonzero offset, a refused call followed by
-  an accepted one, and the copy a view over a `SharedArrayBuffer` or a resizable `ArrayBuffer`
-  takes before it reaches the host.
+  refusing, and each must disagree with the walk somewhere in the mutated population. Named cases
+  pin the BOM leading and mid-stream, U+0000, U+FFFE, and U+FFFF, each refusal edge beside its
+  admitted neighbour, truncation at every width, a subarray at a nonzero offset, a refused call
+  followed by an accepted one, the copy a view over a `SharedArrayBuffer` or a resizable
+  `ArrayBuffer` takes before it reaches the host, and the empty text a detached or shrunk view
+  answers. Named cases pin the same edges on `decodeUTF16LE`: FF FE leading and mid-stream, odd
+  lengths, a subarray at a nonzero offset, a refused call followed by an accepted one, the copy a
+  shared or resizable view takes, and the empty text a detached or shrunk view answers.
 
-  `measureUTF8`, `measureHex`, `measureBase64`, and `encodeHex` are each held against the walk it
-  shipped in codec 0.0.12, over the populations the law sweeps read plus the rows a code-unit walk
-  could miscount: astral pairs, lone and reversed surrogates, odd-length hex, and uppercase hex. A
-  view whose own iterator is replaced encodes the hex of its indexed bytes.
+  Every RFC 4648 face and measure, and `measureUTF8`, is held against the walk it shipped in an
+  earlier release, kept in `tests/setup.ts`. The decoders and measures run over the sweep, mutant,
+  measure, and wide-text populations, `measureHex` over odd-length and uppercase hex too, the
+  encoders over every octet prefix and suffix and the seeded UTF-8 buffers, and `measureUTF8` over
+  the UTF-8 measure texts, the seeded texts, and the rows a code-unit walk could miscount: astral
+  pairs and lone and reversed surrogates. A wide text carries one code unit from U+0080 to U+FFFF,
+  whose low byte is an alphabet character, among valid characters, and every decoder, measure, and
+  guard refuses each one; each RFC 4648 guard answers what its decoder answers over the same texts.
+  A view whose own iterator is replaced encodes the hex of its indexed bytes.
+
+  `encodeUTF8`, `encodeLatin1`, `encodeWindows1252`, and `encodeUTF16LE` are held against the walks
+  they shipped in codec 0.0.14 over the well-formed and ill-formed texts, the refusal rows, the
+  seeded texts, and every code unit. `decodeLatin1`, `decodeWindows1252`, and `decodeUTF16LE` are
+  held against theirs over the empty buffer, the octet space, every one- and two-byte buffer, the
+  seeded UTF-8 and UTF-16LE buffers, and the refusal rows. The Latin-1 and Windows-1252 walks read
+  the caller's iterator, so those sweeps run over plain views, and named cases pin the indexed read
+  the faces take instead: a view whose own iterator is replaced, or whose iterator getter throws,
+  decodes its indexed bytes, and a detached or shrunk view decodes to `''`.
 
   The Windows-1252 high table carries another reading that is not a platform decoder at all. The
   WHATWG index defines all 256 slots, so it is silent on exactly the omissions that make this code
   page what it is; a hand transcription of the published table in `tests/setup.ts`, carrying the
   characters rather than their code points, is compared against the source table entry by entry and
   in both key directions. That is what `RFC_STANDARD` does for the Base64 alphabets, and it closes
-  the same shared-error class here.
+  the same shared-error class here. The same transcription reads `WINDOWS_1252_BYTES` entry by
+  entry, and a sweep proves that table the exact inverse of the high table, with no entry for an
+  undefined slot, a C1 control, or a Latin-1 character.
 
 - [`tests/src/core/validators.test.ts`](../tests/src/core/validators.test.ts) — the guard-family
   proofs: the iff law binding each RFC 4648 guard to its decoder over the written-out membership
   rows, the iff law binding `isHex` to `decodeHex` over the hex membership rows, the iff law binding
   `isUTF8`, `isWindows1252`, and `isUTF16LE` to their decoders over the exhaustive two-byte space and
   `isLatin1` to `encodeLatin1` over the well-formed text population, the totality of the total
-  Latin-1 decoder and of the guardless UTF-8 text side, and guard totality against foreign values,
-  hostile values, and a byte sequence sharing a buffer.
+  Latin-1 decoder and of the guardless UTF-8 text side, the indexed read `isWindows1252` takes of a
+  view whose own iterator is replaced, and guard totality against foreign values, unexpected values,
+  and a byte sequence sharing a buffer.
 - [`tests/policy.test.ts`](../tests/policy.test.ts) — repository coding law: source placement,
   exports, and syntax.
 - [`tests/config.test.ts`](../tests/config.test.ts) — the root configuration's aliases, projects,

@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest'
 import { POLICY_BANNED_TERMS, POLICY_JUDGED_TERMS } from '../configs/policy.js'
 import {
 	BRIDGE_POLICY_CONTROLS,
+	CAMPAIGN_POLICY_CONTROLS,
+	CONTRACT_POLICY_CONTROLS,
 	createPolicyScratch,
 	createPolicyCatalog,
 	createPolicySurfaceFixture,
@@ -90,6 +92,28 @@ describe('tests-tree placement controls', () => {
 		(control) => {
 			expect(
 				inspectPolicyControl(control).filter((violation) => violation.rule === 'mirror'),
+			).toEqual(control.violations)
+		},
+	)
+})
+
+describe('campaign test-name controls', () => {
+	it.for(CAMPAIGN_POLICY_CONTROLS)(
+		'passes the control that $label [membership: $membership]',
+		(control) => {
+			expect(
+				inspectPolicyControl(control).filter((violation) => violation.rule === 'mirror'),
+			).toEqual(control.violations)
+		},
+	)
+})
+
+describe('interface contract controls', () => {
+	it.for(CONTRACT_POLICY_CONTROLS)(
+		'passes the control that $label [membership: $membership]',
+		(control) => {
+			expect(
+				inspectPolicyControl(control).filter((violation) => violation.rule === 'contract'),
 			).toEqual(control.violations)
 		},
 	)

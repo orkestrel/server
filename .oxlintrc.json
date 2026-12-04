@@ -137,7 +137,8 @@
 				"policy/no-misnamed-factory": "error",
 				"policy/no-misnamed-plugin": "error",
 				"policy/no-malformed-domain": "error",
-				"policy/no-mutable-property": "error"
+				"policy/no-mutable-property": "error",
+				"policy/no-misnamed-method": "error"
 			}
 		},
 		{

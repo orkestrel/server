@@ -15,10 +15,12 @@ export interface PolicyExpression extends PolicyNode {
 	readonly method?: boolean
 	readonly kind?:
 		| 'const'
+		| 'constructor'
 		| 'get'
 		| 'global'
 		| 'init'
 		| 'let'
+		| 'method'
 		| 'module'
 		| 'namespace'
 		| 'set'
@@ -654,6 +656,19 @@ export const POLICY_JUDGED_TERMS: readonly string[] = Object.freeze([
 	'exploit',
 	'payload',
 ])
+
+/** Maps each lifecycle synonym the fixed vocabulary refuses to the verb that replaces it. */
+export const POLICY_LIFECYCLE_SYNONYMS: Readonly<Record<string, string>> = Object.freeze({
+	cancel: 'abort',
+	reset: 'clear',
+	run: 'execute',
+})
+
+/** Matches a method name that opens with `get` or `set` before an upper-case letter. */
+export const POLICY_ACCESSOR_PATTERN = /^(?:get|set)[A-Z]/u
+
+/** Lists the accessor-prefixed method names that mirror the Web Storage API and keep its wording. */
+export const POLICY_MIRRORED_MEMBERS: readonly string[] = Object.freeze(['getItem', 'setItem'])
 
 /** Returns the file name a policy rule keys on, read from either host separator. */
 export function pathToPolicyFile(filename: string): string {
@@ -1857,6 +1872,31 @@ export function reportClass(context: PolicyContext, node: PolicyExpression): voi
 	context.report({ node, messageId: 'class' })
 }
 
+/**
+ * Reports a class method named for a lifecycle synonym or with a `get` or `set` accessor prefix.
+ *
+ * @remarks
+ * The rule reads a non-computed method whose key is a plain identifier inside a class body, so a
+ * `#` private method, a getter, a setter, a constructor, and an object-literal method pass.
+ */
+export function reportMethod(context: PolicyContext, node: PolicyExpression): void {
+	if (isPolicyAmbient(context.filename)) return
+	if (node.kind !== 'method' || node.computed === true) return
+	if (node.parent?.type !== 'ClassBody') return
+	const name = identifierToPolicyName(node.key)
+	if (name === undefined) return
+	const replacement = Object.hasOwn(POLICY_LIFECYCLE_SYNONYMS, name)
+		? POLICY_LIFECYCLE_SYNONYMS[name]
+		: undefined
+	if (replacement !== undefined) {
+		context.report({ node, messageId: 'synonym', data: { name, replacement } })
+		return
+	}
+	if (POLICY_ACCESSOR_PATTERN.test(name) && !POLICY_MIRRORED_MEMBERS.includes(name)) {
+		context.report({ node, messageId: 'accessor', data: { name } })
+	}
+}
+
 /** Reports module data outside a data-kind file. */
 export function reportData(context: PolicyContext, node: PolicyExpression): void {
 	if (isPolicyAmbient(context.filename) || !isPolicyTop(node)) return
@@ -2221,6 +2261,29 @@ export const CLASS_RULE: PolicyRuleInterface = {
 	create(context) {
 		return {
 			ClassDeclaration: (node) => reportClass(context, node),
+		}
+	},
+}
+
+/** Bans a class method named for a lifecycle synonym or with an accessor prefix. */
+export const METHOD_RULE: PolicyRuleInterface = {
+	meta: {
+		type: 'problem',
+		docs: {
+			description:
+				'Disallow a class method named cancel, reset, or run, and a class method named with a get or set prefix outside the mirrored Web Storage names.',
+		},
+		messages: {
+			synonym:
+				'Rename the method {{name}} to {{replacement}}; the fixed lifecycle vocabulary names that meaning.',
+			accessor:
+				'Replace the method {{name}} with a getter or a one-word verb; an accessor takes a bare noun, never a get or set prefix.',
+		},
+	},
+	create(context) {
+		return {
+			MethodDefinition: (node) => reportMethod(context, node),
+			TSAbstractMethodDefinition: (node) => reportMethod(context, node),
 		}
 	},
 }
@@ -2620,6 +2683,7 @@ export default {
 		'no-hidden-declaration': HIDDEN_RULE,
 		'no-misplaced-type': TYPE_RULE,
 		'no-misplaced-class': CLASS_RULE,
+		'no-misnamed-method': METHOD_RULE,
 		'no-misplaced-data': DATA_RULE,
 		'no-misplaced-function': FUNCTION_RULE,
 		'no-malformed-constant': CONSTANT_RULE,
