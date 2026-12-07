@@ -87,6 +87,32 @@ unbranded look-alikes, transparent proxies, and objects carrying only the brand.
 stores the error itself under `Symbol.for('@orkestrel/sse.SSEError')` as a non-enumerable,
 non-writable own property.
 
+### Parsers
+
+| Name       | Kind     | Signature                                            | Summary                                                                                                                                                                                          |
+| ---------- | -------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `parseSSE` | function | `(text: string) => readonly SSEEvent[] \| undefined` | Parses a complete Server-Sent-Events (SSE) stream string into dispatched events, returning `undefined` when any line falls outside the closed WHATWG SSE field grammar or no event carries data. |
+
+```ts
+import { parseSSE } from '@orkestrel/sse'
+
+parseSSE('data: hello\n\n') // [{ data: 'hello' }]
+parseSSE('unknown: field\n\n') // undefined
+```
+
+### Helpers
+
+| Name         | Kind     | Signature                   | Summary                                                                                                                             |
+| ------------ | -------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `matchesSSE` | function | `(text: string) => boolean` | Checks whether `text` matches a non-ambiguous Server-Sent-Events (SSE) stream with at least one explicit blank-line event boundary. |
+
+```ts
+import { matchesSSE } from '@orkestrel/sse'
+
+matchesSSE('data: {"delta":"hi"}\n\ndata: [DONE]\n\n') // true
+matchesSSE('data: foo\n\n') // false
+```
+
 ### Factories
 
 | Name              | Kind     | Signature                                            | Summary                                                                                                                                                                                |
@@ -185,5 +211,7 @@ try {
 - [`tests/guides.test.ts`](../tests/guides.test.ts) — the `## Surface` ↔ `src/core` bijection (value and type exports), the `SSEParserInterface` ↔ `SSEParser` method bijection, and the equality gate: every `Summary` cell against its declaration's description paragraph, the titled `Create a bounded parser and feed it chunks` fence against the `@example` block of that title (pinned so the titled pair cannot be retired silently), and the README pitch against this guide's tagline. It also runs the flagship fences and asserts the values their comments claim.
 - [`tests/src/core/SSEParser.test.ts`](../tests/src/core/SSEParser.test.ts) — the parser against the WHATWG algorithm: dispatch on the blank line, stripping only the first space after a colon, multi-line `data:` concatenation with no trailing newline, every field together with last-wins repeats, comment and unknown-field handling, the empty-data rule that emits no spurious event, cross-chunk reassembly, LF / CRLF / bare-CR terminators including a CRLF split across chunks, first-chunk BOM stripping, integer-only `retry:`, a NUL-voided `id:`, sticky `id` / `retry` surviving dispatch until `clear()` drops them, `clear()` dropping the buffered line and the carriage hold and re-arming BOM stripping, returned arrays never aliased across calls, a configured `limit` throwing `SSEError('OVERFLOW')` with parser state unchanged, unicode and adversarial input, volume runs, and the invariant suites that feed one corpus through every fixed-size and two-way-split chunking and require the whole-string parse back.
 - [`tests/src/core/factories.test.ts`](../tests/src/core/factories.test.ts) — `createSSEParser` returns a working `SSEParserInterface`, hands back handles that share no buffer state, matches `new SSEParser()` over a shared corpus, and threads `limit` through to the same overflow.
+- [`tests/src/core/parsers.test.ts`](../tests/src/core/parsers.test.ts) — `parseSSE` across closed WHATWG field grammar, BOM stripping, LF / CRLF / bare-CR terminators, multi-line `data:`, flush of unterminated events, and refusal of unknown fields, bare prose, empty `event:`, NUL-bearing `id:`, and non-integer `retry:`.
+- [`tests/src/core/helpers.test.ts`](../tests/src/core/helpers.test.ts) — `matchesSSE` requiring explicit blank-line framing alongside multi-event streams, `id` / `retry` metadata, `[DONE]`, or valid JSON `data`, while refusing ambiguous plain-text blocks and unterminated inputs.
 - [`tests/policy.test.ts`](../tests/policy.test.ts) — this repository's own conventions: the scratch containment guard, the mirror register pairing each test with its module, the population controls with their negative controls, the skill family and bridge rules, the rule map, portability, the prose denylist and its currency, and the policy configuration wiring.
 - [`tests/config.test.ts`](../tests/config.test.ts) — the root configuration read from the real config files, the Oxlint policy plugin's rules driven through `RuleTester`, and the configuration helpers.

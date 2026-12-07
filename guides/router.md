@@ -43,8 +43,7 @@ const response = await dispatcher.handle(new Request('http://x/users/7'), { user
 Path patterns are `/`-prefixed: a literal segment (`/users`), a `:name` param
 (one segment), or a final `*name` wildcard (captures the rest of the path).
 Matching is case-sensitive by default (`sensitive: false` folds ASCII letters); a single
-trailing slash is always optional except on the root `/` and the empty
-pattern.
+trailing slash is always optional except on the root `/`.
 
 Browser and server usage appear under [Patterns](#patterns).
 
@@ -80,6 +79,7 @@ Browser and server usage appear under [Patterns](#patterns).
 | `canonicalizePath`     | function | `(path: string) => string`                                                                                     | Canonicalizes a route path for registry identity — encodes it with `encodePath` and strips a single trailing slash, except the root `/` (and the empty pattern). The trailing-slash fold `compilePath` normalizes a pattern through, so identity agrees with the matcher.                                                      |
 | `computeDispatchKey`   | function | `(entry: RouteEntry<{ readonly method: Method; }>) => string`                                                  | Computes the canonical `METHOD /path` registry key for a method-dimensioned dispatcher route.                                                                                                                                                                                                                                  |
 | `compilePath`          | function | `(path: string, sensitive?: boolean) => CompiledPath`                                                          | Compiles a route path pattern into an anchored regex, its ordered param names, and its specificity vector.                                                                                                                                                                                                                     |
+| `matchesRoutePattern`  | function | `(value: string) => boolean`                                                                                   | Checks whether a string is a valid `/`-prefixed route path pattern — total, never throws.                                                                                                                                                                                                                                      |
 | `encodePath`           | function | `(text: string) => string`                                                                                     | Encodes path text, raw or already encoded, into the canonical form the router compares: each member of its path encode set becomes its UTF-8 percent-escapes.                                                                                                                                                                  |
 | `collectInputs`        | function | `<T>(input: T \| readonly T[]) => readonly T[]`                                                                | Returns the input list as it is, or a one-entry list holding a single input — the shape every batch-capable `add` reads.                                                                                                                                                                                                       |
 | `decodeParam`          | function | `(value: string) => string`                                                                                    | Decodes one captured param value from a URL, tolerating a malformed percent-escape — the decode `matchPath` applies to each captured group.                                                                                                                                                                                    |
@@ -247,7 +247,8 @@ These invariants hold across `src/core` / `src/browser` / `src/server` ↔
    (`:name`, one segment, with optional literal text after the name, as in
    `:name.json`), wildcard (`*name`, final segment only, captures the rest of
    the path including slashes). `compilePath` throws a `ContractError` at
-   registration for a wildcard anywhere but the final segment, a final
+   registration for a pattern that does not start with `/`, a wildcard anywhere
+   but the final segment, a final
    `*name` followed by more text (`/files/*rest.json`), a param or wildcard
    named for a `PROTOTYPE_KEYS` member (`:__proto__`, `:constructor`), and a
    name used twice (`/a/:id/b/:id`). It also throws, with code `pattern`, for
@@ -285,8 +286,8 @@ These invariants hold across `src/core` / `src/browser` / `src/server` ↔
    of `/files/:name` and `/files/:name.json` won.
 5. **Trailing slash is insensitive.** A single trailing slash on the request
    path is always optional, folded both at registration (`canonicalizePath`)
-   and at match time — except the root `/` and the empty pattern, which are
-   exempt and anchor exactly.
+   and at match time — except the root `/`, which is exempt and anchors
+   exactly.
 6. **Case-sensitive by default.** `sensitive: true` (`Router`/`Dispatcher`
    construction) is the default; `sensitive: false` folds the ASCII letters
    A to Z with a to z during matching, in literal text and in escape hex,
@@ -788,7 +789,7 @@ const server = http.createServer((incoming, response) => {
 - [`tests/src/core/helpers.test.ts`](../tests/src/core/helpers.test.ts) —
   `canonicalizePath`, `computeDispatchKey`, `compilePath` (literal/param/wildcard, escaped
   regex metacharacters, encoded literals, trailing-slash folding, case sensitivity, and each
-  registration refusal), `decodeParam` (including a malformed `%` escape), `matchPath`,
+  registration refusal), `matchesRoutePattern`, `decodeParam` (including a malformed `%` escape), `matchPath`,
   `classifySegment` (the literal-vs-param classification fix regression
   case), `computeSpecificity`, `compareSpecificity` (tier, then literal length),
   `encodePath`, `collectInputs`, `joinPaths`, and

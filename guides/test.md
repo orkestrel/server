@@ -1158,12 +1158,12 @@ The provider command consumes the browser journey's resolved selector inside Vit
 The progress reporter is a Vitest reporter a run lists beside its others, and the progress plugin
 adds it to a run whose command line names the reporters.
 
-| Name                   | Kind     | Signature                                                              | Summary                                                                                                                                                                             |
-| ---------------------- | -------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `chooseFiles`          | function | `(context: ChooserContext, request: ChooserRequest) => Promise<void>`  | Observes a native chooser before activating its input and supplies the verified chooser's fixture bytes.                                                                            |
-| `ProgressNarrator`     | class    | `new (options?: ProgressNarratorOptions) => ProgressNarratorInterface` | Narrates live Vitest progress events to a terminal or line stream.                                                                                                                  |
-| `ProgressReporter`     | class    | `new (options?: ProgressReporterOptions) => Reporter`                  | Narrates live Vitest run progress to an interactive terminal or plain line stream and optionally appends structured NDJSON run events to `--outputFile.progress` or `options.file`. |
-| `createProgressPlugin` | function | `(options?: ProgressReporterOptions) => ProgressPluginInterface`       | Creates a Vitest plugin that replaces the default reporter with `ProgressReporter`, or appends it when explicit `--reporter` flags are passed beside a progress file destination.   |
+| Name                   | Kind     | Signature                                                              | Summary                                                                                                                                                                                                                                       |
+| ---------------------- | -------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `chooseFiles`          | function | `(context: ChooserContext, request: ChooserRequest) => Promise<void>`  | Observes a native chooser before activating its input and supplies the verified chooser's fixture bytes.                                                                                                                                      |
+| `ProgressNarrator`     | class    | `new (options?: ProgressNarratorOptions) => ProgressNarratorInterface` | Narrates live Vitest progress events to a terminal or line stream.                                                                                                                                                                            |
+| `ProgressReporter`     | class    | `new (options?: ProgressReporterOptions) => Reporter`                  | Narrates live Vitest run progress to an interactive terminal or plain line stream and optionally appends structured NDJSON run events to `options.file` or `--outputFile.progress`, teeing alongside `ORKESTREL_PROGRESS_FILE` when distinct. |
+| `createProgressPlugin` | function | `(options?: ProgressReporterOptions) => ProgressPluginInterface`       | Creates a Vitest plugin that replaces the default reporter with `ProgressReporter`, or appends it when explicit `--reporter` flags are passed beside a progress file destination.                                                             |
 
 #### Types
 
@@ -1297,6 +1297,7 @@ adds it to a run whose command line names the reporters.
 | `renderProgressSpans`     | function | `(runs: readonly ProgressRun[], options?: ProgressSpanOptions) => string`                                                                                                       | Renders each run's finished spans with each span's share of the run's elapsed time.                                                                                                                                              |
 | `renderProgressDrift`     | function | `(entries: readonly ProgressDrift[], options?: ProgressSpanOptions) => string`                                                                                                  | Renders drift entries with both durations, their difference, and their ratio.                                                                                                                                                    |
 | `resolveProgressMode`     | function | `(mode: ProgressDisplayMode \| undefined, stream: ProgressStreamInterface, environment: Readonly<Record<string, string \| undefined>>) => Exclude<ProgressDisplayMode, 'auto'>` | Resolves the effective terminal display mode from an explicit mode, stream capability, and environment variables.                                                                                                                |
+| `resolveProgressPaths`    | function | `(root: string, output: string \| Readonly<Record<string, string \| undefined>> \| undefined, options?: ProgressReporterOptions) => readonly string[]`                          | Resolves the deduplicated NDJSON progress output paths in primary-first order from reporter options, Vitest `outputFile`, and `ORKESTREL_PROGRESS_FILE`.                                                                         |
 | `redactProgressText`      | function | `(text: string) => string`                                                                                                                                                      | Strips terminal control sequences and redacts bearer tokens, URL credentials, and common secret assignments from progress output text.                                                                                           |
 | `filterProgressConsole`   | function | `(log: string) => string \| undefined`                                                                                                                                          | Strips `PROGRESS_TRACE_PREFIX` lines from a Vitest console payload while keeping ordinary user lines.                                                                                                                            |
 | `wrapProgressConsole`     | function | `(previous?: ProgressConsoleFilter) => ProgressConsoleFilter`                                                                                                                   | Wraps an optional Vitest `onConsoleLog` handler so browser trace frames are stripped and suppressed.                                                                                                                             |
@@ -3742,9 +3743,11 @@ export default defineConfig({
 ```
 
 The reporter narrates live progress to `process.stderr` (or a configured stream) even when no
-`progress` file is named. When `options.file`, `--outputFile.progress`, or
-`ORKESTREL_PROGRESS_FILE` names a file, it also appends with one synchronous write per line, so a
-second process can read the file at any moment. It writes `ready`
+`progress` file is named. `resolveProgressPaths` selects at most one primary destination from
+non-empty `options.file` ahead of `--outputFile.progress`, and appends a distinct non-empty
+`ORKESTREL_PROGRESS_FILE` target after deduplication. The reporter writes each identical NDJSON
+line synchronously to every selected destination in order, so a second process can read any
+active file at any moment. It writes `ready`
 and `case` lines only for the cases each module plans to run, so a name filter's removed cases
 never count, and it writes one `case` line per planned case even where a bail makes Vitest report a
 case twice. It records every `cancel` Vitest delivers, registering its listener once a module
@@ -3836,7 +3839,8 @@ one `init` line and are outside what the format reads.
 A command line that passes `--reporter` flags replaces the reporters a configuration lists, so
 mount the progress plugin instead. Its hook replaces `'default'` in place with `ProgressReporter`
 on default runs, or preserves explicit reporters intact and appends `ProgressReporter` when
-`options.file`, `outputFile.progress`, or `ORKESTREL_PROGRESS_FILE` names a progress file.
+`options.file`, `outputFile.progress`, or `ORKESTREL_PROGRESS_FILE` resolves to at least one
+progress destination (teeing alongside `ORKESTREL_PROGRESS_FILE` when distinct).
 
 ```ts
 import { defineConfig } from 'vitest/config'

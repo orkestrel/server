@@ -1046,6 +1046,27 @@
 						"timeout": 30
 					}
 				]
+			},
+			{
+				"matcher": "startup|resume|compact",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "cd \"$CLAUDE_PROJECT_DIR\" && if [ -f node_modules/@orkestrel/scaffold/dist/agents/skills/orkestrel-parallel/scripts/board.js ]; then node node_modules/@orkestrel/scaffold/dist/agents/skills/orkestrel-parallel/scripts/board.js --hook claude; elif [ -f .agents/skills/orkestrel-parallel/scripts/board.ts ]; then node .agents/skills/orkestrel-parallel/scripts/board.ts --hook claude; fi",
+						"timeout": 15
+					}
+				]
+			}
+		],
+		"UserPromptSubmit": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "cd \"$CLAUDE_PROJECT_DIR\" && if [ -f node_modules/@orkestrel/scaffold/dist/agents/skills/orkestrel-parallel/scripts/board.js ]; then node node_modules/@orkestrel/scaffold/dist/agents/skills/orkestrel-parallel/scripts/board.js --hook claude; elif [ -f .agents/skills/orkestrel-parallel/scripts/board.ts ]; then node .agents/skills/orkestrel-parallel/scripts/board.ts --hook claude; fi",
+						"timeout": 15
+					}
+				]
 			}
 		],
 		"Stop": [
@@ -1055,6 +1076,11 @@
 						"type": "command",
 						"command": "git -C \"${CLAUDE_PROJECT_DIR}\" diff --check",
 						"timeout": 30
+					},
+					{
+						"type": "command",
+						"command": "cd \"$CLAUDE_PROJECT_DIR\" && if [ -f node_modules/@orkestrel/scaffold/dist/agents/skills/orkestrel-parallel/scripts/board.js ]; then node node_modules/@orkestrel/scaffold/dist/agents/skills/orkestrel-parallel/scripts/board.js --hook claude; elif [ -f .agents/skills/orkestrel-parallel/scripts/board.ts ]; then node .agents/skills/orkestrel-parallel/scripts/board.ts --hook claude; fi",
+						"timeout": 15
 					}
 				]
 			}

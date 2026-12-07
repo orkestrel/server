@@ -30,7 +30,7 @@ the `../scaffold/.gemini/GEMINI.md` file, or the
 
 Size the change, then take these steps in order.
 
-1. **Probe.** Run the real command on real data before you design around it.
+1. **Probe.** Run the real command on real data before designing; update the plan on disproof.
 2. **Types.** Write the contract in `*/types.ts` first; on a medium or large change, stop at
    Checkpoint A.
 3. **Implement.** Conform to the ratified types; a class exposes exactly the methods of the
@@ -46,6 +46,8 @@ Size the change, then take these steps in order.
 not write the names ratifies them, before any implementation.
 
 **Document.** Comments, TSDoc, and guides follow the final implementation.
+
+**Realign.** Reassess plans at milestones and probes; stop superseded runs, and escalate stale goals.
 
 ## Refusals
 
@@ -68,13 +70,12 @@ Run a script a scaffold-supplied file names through its built twin: replace
 `node .agents/skills/` with `node node_modules/@orkestrel/scaffold/dist/agents/skills/` and the
 `.ts` extension with `.js`, because Node runs no `.ts` file under `node_modules`.
 
-- The `orkestrel-dispatch/scripts/brief.ts` script writes a brief and, with `--check`, refuses a
-  malformed one.
-- The `orkestrel-dispatch/scripts/launch.ts` script runs a long command under a cap.
-- The `orkestrel-dispatch/scripts/result.ts` script reads a bench answer from its journal.
-- The `orkestrel-parallel/scripts/lane.ts` script serializes process-running commands across
-  sessions on one host.
-- The `scaffold surface` command checks a public name against the fleet before you add it.
+- `orkestrel-dispatch/scripts/brief.ts`: writes a brief and, with `--check`, refuses a malformed one.
+- `orkestrel-dispatch/scripts/launch.ts`: runs a long command under a cap.
+- `orkestrel-dispatch/scripts/result.ts`: reads a bench answer from its journal.
+- `orkestrel-parallel/scripts/lane.ts`: serializes process-running commands per host.
+- `orkestrel-dispatch/scripts/receipt.ts`: reuses passing read-only gate receipts.
+- `scaffold surface`: checks a public name against the fleet before adding it.
 
 ## Ownership
 
