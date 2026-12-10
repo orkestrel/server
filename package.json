@@ -1,7 +1,7 @@
 {
 	"name": "@orkestrel/server",
-	"version": "0.0.34",
-	"description": "A typed HTTP server for the @orkestrel line — composes the @orkestrel/router dispatcher behind a managed lifecycle. Part of the @orkestrel line.",
+	"version": "0.0.35",
+	"description": "A typed HTTP server for the @orkestrel line â€” composes the @orkestrel/router dispatcher behind a managed lifecycle. Part of the @orkestrel line.",
 	"keywords": [
 		"fetch",
 		"http",
