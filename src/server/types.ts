@@ -57,7 +57,9 @@ export interface MiddlewareContext<TState> {
 	readonly method: string
 	readonly state: TState
 	readonly connection: Connection
+	/** Collects the request body once — byte-limited, transparently decompressed, and prototype-scrubbed for JSON — and returns the same cached promise to every later reader. */
 	body(): Promise<unknown>
+	/** Aborts this exchange's own `signal` with the given reason — a second call changes nothing, and no other exchange is aborted. */
 	abort(reason?: unknown): void
 }
 
@@ -545,7 +547,7 @@ export interface BodyOptions {
 //  types are declared earlier in this same file, never re-declared.
 // ============================================================================
 
-import type { IncomingMessage } from 'node:http'
+import type { IncomingMessage, Server as NodeHTTPServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { Duplex } from 'node:stream'
 import type { DispatcherInterface } from '@orkestrel/router'
@@ -964,4 +966,42 @@ export interface ServerInterface<TState> {
 	 * @returns Resolves after nothing is left open; idempotent from any state
 	 */
 	destroy(): Promise<void>
+}
+
+/**
+ * Describes one startup attempt's listening subscription and validated bound port.
+ *
+ * @remarks
+ * Create one instance per bind attempt. Subscribe before calling the native
+ * server's `listen`, retain {@link ServerBindingInterface.pending} for failure
+ * cleanup, and record the native address after listening settles.
+ */
+export interface ServerBindingInterface {
+	/**
+	 * Holds the subscription {@link ServerBindingInterface.subscribe} opened, or
+	 * `undefined` before any subscription.
+	 */
+	readonly pending: Promise<readonly unknown[]> | undefined
+	/**
+	 * Holds the TCP port of the address {@link ServerBindingInterface.record} validated.
+	 *
+	 * @throws {TypeError} When no valid address was recorded yet
+	 */
+	readonly port: number
+	/**
+	 * Subscribes to the native server's one-shot `listening` event and retains the
+	 * subscription as {@link ServerBindingInterface.pending}.
+	 *
+	 * @param server - The native HTTP server whose `listening` event settles the bind
+	 * @param signal - Cancellation that rejects the subscription when aborted
+	 * @returns The `listening` event's arguments once the native server listens
+	 */
+	subscribe(server: NodeHTTPServer, signal: AbortSignal): Promise<readonly unknown[]>
+	/**
+	 * Validates the native address and retains its port.
+	 *
+	 * @param address - The value the native server's `address()` returned
+	 * @throws {TypeError} When `address` is not an `AddressInfo`
+	 */
+	record(address: unknown): void
 }

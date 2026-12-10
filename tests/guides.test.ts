@@ -125,6 +125,10 @@ await new GuideCommand({
 				expect(source.hidden().map(computeSymbolKey)).toEqual([])
 			})
 
+			it('keeps behavioral interfaces and implementing classes in parity', () => {
+				expect(report.declarations.filter((finding) => finding.spec === entry.spec)).toEqual([])
+			})
+
 			describe.for(
 				guide.methods().map((group): readonly [string, typeof group] => [group.interface, group]),
 			)('%s', ([, group]) => {

@@ -67,9 +67,9 @@ Cross-face and substrate usage appear under [Patterns](#patterns).
 
 ### Startup ownership
 
-| Name            | Kind  | Signature                 | Summary                                                                     |
-| --------------- | ----- | ------------------------- | --------------------------------------------------------------------------- |
-| `ServerBinding` | class | `new () => ServerBinding` | Owns one startup attempt's listening subscription and validated bound port. |
+| Name            | Kind  | Signature                          | Summary                                                                                                                  |
+| --------------- | ----- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `ServerBinding` | class | `new () => ServerBindingInterface` | Owns one startup attempt's listening subscription and validated bound port. Implements exactly `ServerBindingInterface`. |
 
 `Server` creates a binding per startup attempt. It retains the listening promise through failure
 cleanup and records the native address before publishing the port. The error listener is installed
@@ -191,6 +191,7 @@ cleanup finish before the start event is emitted.
 | `ConnectionStateFunction` | type      | `(connection: Connection) => TState`                                                                                                                                                                                                                                                                                                                                                                    | Derives a consumer's per-request `TState` from the adapter-injected `Connection` — `ServerOptions.state`, invoked once per request before the middleware onion runs.                                                                                                 |
 | `ServerOptions`           | interface | `{ dispatcher, state, middleware?, host?, port?, drain?, limit?, expose?, report?, timeouts?, sockets?, on?, error? }`                                                                                                                                                                                                                                                                                  | Options for `createServer` — the dispatcher and per-request state factory the server requires, plus its listener, drain, boundary, timeout, socket-cap, and emitter knobs.                                                                                           |
 | `ServerInterface`         | interface | `{ id, status, port, address, dispatcher, emitter, use(), upgrade(), start(), stop(), destroy() }`                                                                                                                                                                                                                                                                                                      | Represents the HTTP server facade — an observable `node:http` lifecycle that composes a middleware onion (this module's own middleware seam) around a consumed `@orkestrel/router` `DispatcherInterface`.                                                            |
+| `ServerBindingInterface`  | interface | `{ pending, port, subscribe(), record() }`                                                                                                                                                                                                                                                                                                                                                              | Describes one startup attempt's listening subscription and validated bound port.                                                                                                                                                                                     |
 
 Each interface's `readonly` data members stay Surface rows, and its call-signature
 members are documented under [Methods](#methods). `ServerInterface.address` is the
@@ -210,11 +211,35 @@ The error guards and request readers expose these primitives.
 
 ## Methods
 
-The public methods of `NegotiatorInterface`, `SSEStreamInterface`,
-`ServerInterface`, and `SignerInterface` — every call-signature member listed
-(their `readonly` data members stay Surface rows). `Negotiator`, `Server`,
-`Stream`, and `Signer` implement their interfaces exactly, so their tables also
-double as each class's instance-method surface.
+The public methods of `MiddlewareContext`, `NegotiatorInterface`,
+`SSEStreamInterface`, `ServerBindingInterface`, `ServerInterface`, and
+`SignerInterface` — every call-signature member listed (their `readonly` data
+members stay Surface rows). `Negotiator`, `Server`, `ServerBinding`, `Stream`,
+and `Signer` implement their interfaces exactly, so their tables also double as
+each class's instance-method surface.
+
+#### `MiddlewareContext`
+
+`body` collects the request body once — byte-limited, transparently
+decompressed, and prototype-scrubbed for JSON — and returns the same cached
+promise to every later reader. `abort` aborts this exchange's own `signal` with
+the given reason; a second call changes nothing, and no other exchange is
+aborted.
+
+```ts
+import type { MiddlewareHandler } from '@orkestrel/server'
+
+const requireBody: MiddlewareHandler<Record<string, never>> = async (_request, context, next) => {
+	const body = await context.body() // the one cached read every later layer shares
+	if (body === undefined) context.abort(new Error('A body is required.')) // aborts this exchange only
+	return next()
+}
+```
+
+| Method  | Returns            | Summary                                                                                                                                                                 |
+| ------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `body`  | `Promise<unknown>` | Collects the request body once — byte-limited, transparently decompressed, and prototype-scrubbed for JSON — and returns the same cached promise to every later reader. |
+| `abort` | `void`             | Aborts this exchange's own `signal` with the given reason — a second call changes nothing, and no other exchange is aborted.                                            |
 
 #### `NegotiatorInterface`
 
@@ -267,6 +292,57 @@ the queue, so a `drain()` before any write also waits on that pull.
 | `drain`   | `Promise<void>` | Parks until the process-local stream queue has capacity again — resolving on the consumer pull that restores it, or immediately when capacity is already available or the stream is closed, and never polling. |
 | `end`     | `void`          | Ends the stream, completing the response — a no-op after the stream closes, and it settles any parked producer.                                                                                                |
 
+#### `Stream`
+
+The class exposes exactly the `SSEStreamInterface` methods, and no other. Its
+`response` and `closed` data members stay Surface rows under
+`SSEStreamInterface`.
+
+```ts
+import { Stream } from '@orkestrel/server'
+
+const stream = new Stream()
+void Promise.resolve().then(async () => {
+	if (!stream.write({ event: 'token', data: 'hello' })) await stream.drain()
+	stream.comment('keep-alive')
+	stream.end()
+})
+// return stream.response from the route handler
+```
+
+| Method    | Returns         | Summary                                                                                                                                                                                                        |
+| --------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `write`   | `boolean`       | Serializes and enqueues one `SSEMessage` to the wire, reporting whether the process-local queue still has capacity afterward — `false` also after the stream closes.                                           |
+| `comment` | `void`          | Writes a `: text` SSE comment line — a keep-alive a conforming parser ignores, and a no-op after the stream closes.                                                                                            |
+| `drain`   | `Promise<void>` | Parks until the process-local stream queue has capacity again — resolving on the consumer pull that restores it, or immediately when capacity is already available or the stream is closed, and never polling. |
+| `end`     | `void`          | Ends the stream, completing the response — a no-op after the stream closes, and it settles any parked producer.                                                                                                |
+
+#### `ServerBindingInterface`
+
+`subscribe` opens the one-shot `listening` subscription before the native
+server's `listen` call and retains it as `pending`; `record` validates the
+native address after listening settles and retains its port. Reading `port`
+before `record` accepted an address throws a `TypeError`, and `record` throws a
+`TypeError` for a value that is not an `AddressInfo`.
+
+```ts
+import { createServer } from 'node:http'
+import { ServerBinding } from '@orkestrel/server'
+
+const binding = new ServerBinding()
+const server = createServer()
+const pending = binding.subscribe(server, new AbortController().signal)
+server.listen(0, '127.0.0.1')
+await pending
+binding.record(server.address())
+binding.port // the real bound port
+```
+
+| Method      | Returns                       | Summary                                                                                                                        |
+| ----------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `subscribe` | `Promise<readonly unknown[]>` | Subscribes to the native server's one-shot `listening` event and retains the subscription as `ServerBindingInterface.pending`. |
+| `record`    | `void`                        | Validates the native address and retains its port.                                                                             |
+
 #### `ServerInterface`
 
 `use` mounts middleware (one handler or an array); `upgrade`
@@ -314,10 +390,13 @@ These invariants hold across `src/server` ↔ `server.md`.
    source directory, and every export appears as a Surface row — exhaustive,
    both directions.
 2. **Doc ↔ source method bijection.** The `## Methods` tables list exactly
-   `NegotiatorInterface`'s, `SSEStreamInterface`'s, `ServerInterface`'s, and
-   `SignerInterface`'s public methods — exhaustive, both directions — and
-   `Negotiator` / `Stream` / `Server` / `Signer` expose the same public methods,
-   no more.
+   `MiddlewareContext`'s call-signature methods (`body`, `abort`) and
+   `NegotiatorInterface`'s, `SSEStreamInterface`'s, `ServerBindingInterface`'s,
+   `ServerInterface`'s, and `SignerInterface`'s public methods — exhaustive,
+   both directions. `MiddlewareContext` has no implementing class, so the
+   class half of the bijection covers only `Negotiator` / `Stream` /
+   `ServerBinding` / `Server` / `Signer`, which expose the same public methods
+   as their interfaces, no more.
 3. **Status machine + bound address + restart-fresh-abort.**
    `idle → starting → listening → stopping → stopped`; `start()` from
    `listening`/`starting`/`stopping` rejects with a `ServerError` of code
@@ -461,9 +540,10 @@ These invariants hold across `src/server` ↔ `server.md`.
      disconnect, so a throw after one is a fault. A peer disconnect the server
      never read is reported the same way: a peer that leaves while the route
      leaves its body unread, under `timeouts.request: 0`, is a fault. A queued
-     exchange of a pipelining client, whose response Node never closes, settles
-     when its connection closes: its `request.signal` aborts, and a throw after a
-     peer disconnect is no fault.
+     exchange of a pipelining client settles when its connection closes,
+     whether or not Node has already destroyed its response through
+     `abortOutgoing`: its `request.signal` aborts, and a throw after a peer
+     disconnect is no fault.
    - A terminal catch over the whole exchange, the inner phase's `400`
      included, holds a throw from any step, the renderer and the write
      included, so no exchange rejects.
@@ -954,7 +1034,8 @@ new TextDecoder().decode(body) // 'hi' — capped decompression, the zip-bomb de
 
 - [`tests/guides.test.ts`](../tests/guides.test.ts) — the `## Surface` ↔ `src/server`
   bijection (value and type exports), the `NegotiatorInterface` / `SSEStreamInterface` /
-  `ServerInterface` / `SignerInterface` ↔ implementing-class method bijections, and the equality gate:
+  `ServerBindingInterface` / `ServerInterface` / `SignerInterface` ↔ implementing-class
+  method bijections, and the equality gate:
   every `Summary` cell against its declaration's description paragraph, the titled
   `Substrate direct use — tokens, cookies, negotiation` fence against the `@example`
   block of that title (pinned so the titled pair cannot be retired silently), and the

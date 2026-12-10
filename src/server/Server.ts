@@ -404,7 +404,9 @@ export class Server<TState> implements ServerInterface<TState> {
 		void this.#accept(message, response, exchange, disconnect.signal)
 	}
 
-	// Latch the peer disconnect the socket shows, an error on the response excluded, then release the exchange.
+	// Latch the peer disconnect the socket shows, then release the exchange. An error on an active
+	// response is ignored, but Node's `abortOutgoing` destruction of an unassigned queued response
+	// (`response.socket === null`) still latches when the socket shows a peer FIN or a distinct `ECONNRESET`.
 	#latch(
 		socket: Socket,
 		response: ServerResponse,
@@ -412,8 +414,16 @@ export class Server<TState> implements ServerInterface<TState> {
 		release: () => void,
 	): void {
 		const failure = socket.errored
-		const reset = failure !== null && 'code' in failure && failure.code === 'ECONNRESET'
-		if (!response.writableEnded && response.errored === null && (socket.readableEnded || reset))
+		const reset =
+			failure !== null &&
+			failure !== response.errored &&
+			'code' in failure &&
+			failure.code === 'ECONNRESET'
+		if (
+			!response.writableEnded &&
+			(response.errored === null || response.socket === null) &&
+			(socket.readableEnded || reset)
+		)
 			disconnect.abort()
 		release()
 	}
@@ -674,8 +684,8 @@ export class Server<TState> implements ServerInterface<TState> {
 
 	// Count a connection's open exchanges from its accept to its close, so a
 	// clean close can find the connections that carry none.
-	// Node never closes a queued (pipelined) response whose connection ended, so the socket's close
-	// settles each exchange that still has no socket assigned; an active response settles from its own close.
+	// The socket's close settles each queued exchange that still has no socket assigned, whether or not Node
+	// has destroyed its unassigned response through `abortOutgoing`; an active response settles from its own close.
 	#trackConnection(socket: Socket): void {
 		const open = new Map<ServerResponse, () => void>()
 		this.#exchanges.set(socket, open)

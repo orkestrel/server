@@ -86,16 +86,45 @@ export class Stream implements SSEStreamInterface {
 		return this.#closed
 	}
 
+	/**
+	 * Serializes and enqueues one {@link SSEMessage} to the wire, reporting whether the
+	 * process-local queue still has capacity afterward — `false` also after the stream
+	 * closes.
+	 *
+	 * @param message - The event to send (its `data` split on `\n` into `data:` lines)
+	 * @returns True if the process-local stream queue has capacity after
+	 *   accepting the event; false otherwise — the queue is full or the stream
+	 *   is closed. A `false` event was still accepted unless `closed` was already
+	 *   `true`; await {@link drain} before producing another event.
+	 * @throws {ServerError} Thrown when the stream is open and `serializeEvent`
+	 *   refuses a field of `message`, with code `'EVENT'`; nothing is enqueued
+	 */
 	write(message: SSEMessage): boolean {
 		if (this.#closed || this.#controller === undefined) return false
 		this.#enqueue(serializeEvent(message))
 		return this.#controller.desiredSize !== null && this.#controller.desiredSize > 0
 	}
 
+	/**
+	 * Writes a `: text` SSE comment line — a keep-alive a conforming parser ignores,
+	 * and a no-op after the stream closes.
+	 *
+	 * @param text - The comment text (sent after the `: ` prefix, one comment line per line)
+	 */
 	comment(text: string): void {
 		this.#enqueue(serializeComment(text))
 	}
 
+	/**
+	 * Parks until the process-local stream queue has capacity again — resolving on the
+	 * consumer pull that restores it, or immediately when capacity is already available
+	 * or the stream is closed, and never polling.
+	 *
+	 * @returns A promise that resolves when a consumer pull restores positive
+	 *   desired size, or immediately when capacity is already available or the
+	 *   stream is closed. The wakeup is event-driven; it does not poll and does
+	 *   not prove that a remote peer consumed the queued bytes.
+	 */
 	drain(): Promise<void> {
 		const desired = this.#controller?.desiredSize
 		if (this.#closed || (desired !== undefined && desired !== null && desired > 0)) {
@@ -105,6 +134,10 @@ export class Stream implements SSEStreamInterface {
 		return this.#wakeup.promise
 	}
 
+	/**
+	 * Ends the stream, completing the response — a no-op after the stream closes, and it
+	 * settles any parked producer.
+	 */
 	end(): void {
 		if (this.#closed) return
 		this.#closed = true

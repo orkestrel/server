@@ -1,3 +1,4 @@
+import type { ServerBindingInterface } from '@src/server'
 import { ServerBinding } from '@src/server'
 import { createServer } from 'node:http'
 import { describe, expect, it } from 'vitest'
@@ -7,7 +8,7 @@ describe('ServerBinding', () => {
 		const server = createServer()
 		const listeners = server.listeners('listening')
 		const errors = server.listeners('error')
-		const binding = new ServerBinding()
+		const binding: ServerBindingInterface = new ServerBinding()
 		const controller = new AbortController()
 		expect(binding.pending).toBeUndefined()
 		expect(() => binding.port).toThrow(TypeError)
@@ -29,7 +30,7 @@ describe('ServerBinding', () => {
 		const server = createServer()
 		const listeners = server.listeners('listening')
 		const errors = server.listeners('error')
-		const binding = new ServerBinding()
+		const binding: ServerBindingInterface = new ServerBinding()
 		const controller = new AbortController()
 		const pending = binding.subscribe(server, controller.signal)
 		const reason = new Error('cancel bind')
@@ -41,7 +42,7 @@ describe('ServerBinding', () => {
 	})
 
 	it('refuses an unresolved native address before a port can be published', () => {
-		const binding = new ServerBinding()
+		const binding: ServerBindingInterface = new ServerBinding()
 		expect(() => binding.record(null)).toThrow(
 			'server bound a listener with no resolvable AddressInfo',
 		)
