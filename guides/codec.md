@@ -8,19 +8,20 @@
 A coding is a spec-named, stateless mapping with one canonical spelling per input, written as an
 `encode*` that produces only the canonical form, a `decode*` that accepts exactly that form and
 answers `undefined` for everything else, and an `is*` guard that names the exact set the partial
-direction accepts. Three host objects stand behind the faces. `TextEncoder` stands behind
-`encodeUTF8` for a text longer than 43 code units; a shorter text takes the function's own counted
-walk, which the 2026-12-03 fresh-process probe reads faster at those lengths. The fatal `utf-8` `TextDecoder` stands behind `decodeUTF8`, and behind `encodeBase64`,
+direction accepts. Three host objects stand behind the faces, encapsulated inside private static slots on `HostCodec`
+so callers cannot reach their streaming state or tamper with their prototype methods. `TextEncoder`
+stands behind `encodeUTF8` for a text longer than 43 code units; a shorter text takes the
+function's own counted walk, which the 2026-12-03 fresh-process probe reads faster at those lengths.
+The fatal `utf-8` `TextDecoder` stands behind `decodeUTF8`, and behind `encodeBase64`,
 `encodeBase64URL`, and `encodeHex`, which hand it the ASCII codes they write. The fatal `utf-16le`
 `TextDecoder` stands behind `decodeUTF16LE`, `decodeLatin1`, and `decodeWindows1252`. `isUTF8`,
 `isWindows1252`, and `isUTF16LE` reach those decoders through the function each one asks, and every
 other face is plain ECMAScript. No face calls `atob`, `btoa`, `Buffer`, or a `node:*` module.
-Runtime type tests come from `@orkestrel/contract`. Every face is total: codec ships no error type,
-no options bag, no class, and no type of its own, and `decodeUTF8` and `decodeUTF16LE` answer
-`undefined` where the host decoder throws. It is not a formats package — it does not compress,
-frame a stream, escape a document, map values into a store, or read JSON. Source:
-[`src/core`](../src/core), published through `@orkestrel/codec` with a runtime dependency on
-`@orkestrel/contract`.
+Runtime type tests come from `@orkestrel/contract`. Every face is total: codec ships no error type
+and no options bag, and `HostCodec`, `decodeUTF8`, and `decodeUTF16LE` answer `undefined` where a
+host primitive throws. It is not a formats package — it does not compress, frame a stream, escape a
+document, map values into a store, or read JSON. Source: [`src/core`](../src/core), published
+through `@orkestrel/codec` with a runtime dependency on `@orkestrel/contract`.
 
 ## The families
 
@@ -67,8 +68,8 @@ produces the bytes has measured nothing.
 
 The RFC 4648 faces: the codings from [`helpers.ts`](../src/core/helpers.ts) and the guards from
 [`validators.ts`](../src/core/validators.ts). `Base64` names the §4 coding, `Base64URL` the §5 one,
-and `Hex` the §8 one; the alphabets behind them are module data, not public API, because publishing
-an alphabet invites hand-rolling the coding it belongs to.
+and `Hex` the §8 one; the immutable alphabets and value tables behind them are exported in
+[`Constants`](#constants).
 
 | Name              | Kind     | Signature                                                | Summary                                                                                                                                                                                                                                                                            |
 | ----------------- | -------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -110,9 +111,8 @@ The charset faces, whose wire form is bytes rather than text: the codings from
 [`helpers.ts`](../src/core/helpers.ts) and the guards from
 [`validators.ts`](../src/core/validators.ts). `UTF8` names the RFC 3629 coding, `Latin1` the
 ISO/IEC 8859-1 one, `Windows1252` the code page, and `UTF16LE` the little-endian UTF-16 form.
-`WINDOWS_1252_HIGH`, the written-out 0x80-0x9F table `decodeWindows1252` reads, and
-`WINDOWS_1252_BYTES`, its written-out inverse that `encodeWindows1252` reads, are module data rather
-than public API, for the reason the Base64 alphabets are.
+`WINDOWS_1252_HIGH`, `WINDOWS_1252_BYTES`, and `UTF8_ENCODE_LIMIT` are exported in
+[`Constants`](#constants).
 
 | Name                | Kind     | Signature                                                | Summary                                                                                                                                                                                                                                                                                                                                |
 | ------------------- | -------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -132,14 +132,50 @@ than public API, for the reason the Base64 alphabets are.
 ### Marks
 
 The marks module, [`marks/constants.ts`](../src/core/marks/constants.ts), holds the byte order mark a
-consumer writes or strips around a coding. `BOM` is the one public constant in this package, kept
-in its own module so the alphabets, the Base64 value tables, the Windows-1252 tables, and the host
-encoder and decoders behind the codings stay module data. The [BOM stance](#the-bom-stance) states how each charset face
-carries it.
+consumer writes or strips around a coding. The [BOM stance](#the-bom-stance) states how each charset
+face carries it.
 
 | Name  | Kind  | Signature  | Summary                                                       |
 | ----- | ----- | ---------- | ------------------------------------------------------------- |
 | `BOM` | const | `"\uFEFF"` | Holds the byte order mark, U+FEFF, as a one-character string. |
+
+### Constants
+
+The immutable alphabets, lookup tables, and encoding threshold from
+[`constants.ts`](../src/core/constants.ts).
+
+| Name                  | Kind  | Signature                                                            | Summary                                                                                                                                                                              |
+| --------------------- | ----- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `BASE64_ALPHABET`     | const | `"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"` | Holds the RFC 4648 §4 alphabet, index-ordered.                                                                                                                                       |
+| `BASE64_URL_ALPHABET` | const | `"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"` | Holds the RFC 4648 §5 url alphabet, index-ordered, with `-` and `_` at 62 and 63.                                                                                                    |
+| `BASE64_VALUES`       | const | `string`                                                             | Maps each code unit below 256 to its value in the RFC 4648 §4 alphabet as the character code at that index: 0 to 63 for an alphabet character, and 64 for every other code unit.     |
+| `BASE64_URL_VALUES`   | const | `string`                                                             | Maps each code unit below 256 to its value in the RFC 4648 §5 url alphabet as the character code at that index: 0 to 63 for an alphabet character, and 64 for every other code unit. |
+| `HEX_ALPHABET`        | const | `"0123456789abcdef"`                                                 | Holds the RFC 4648 §8 alphabet, lowercase and index-ordered.                                                                                                                         |
+| `WINDOWS_1252_HIGH`   | const | `Readonly<Record<string, number>>`                                   | Maps a Windows-1252 high-band byte to its code point, transcribed from the WHATWG Encoding index for the code page.                                                                  |
+| `WINDOWS_1252_BYTES`  | const | `Readonly<Record<string, number>>`                                   | Maps a Windows-1252 code point outside U+0000-U+007F and U+00A0-U+00FF to its byte, the written-out inverse of `WINDOWS_1252_HIGH`.                                                  |
+| `UTF8_ENCODE_LIMIT`   | const | `43`                                                                 | Holds the longest text, in code units, that `encodeUTF8` encodes by its own walk rather than through the `HostCodec` class.                                                          |
+
+### Host
+
+The host coding wrapper from [`HostCodec.ts`](../src/core/HostCodec.ts) and its behavioral contract
+from [`types.ts`](../src/core/types.ts). `HostCodecInterface`'s call-signature members are
+documented under [`## Methods`](#methods).
+
+| Name                 | Kind      | Signature                      | Summary                                                                                                                                                                       |
+| -------------------- | --------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HostCodecInterface` | interface | `{ decode(), encode() }`       | Encapsulates the host UTF-8 and UTF-16LE coding primitives behind non-throwing, prototype-safe calls that keep streaming decoder state unreachable from callers.              |
+| `HostCodec`          | class     | `new () => HostCodecInterface` | Wraps the host UTF-8 and UTF-16LE decoder and encoder instances in private static slots so callers cannot reach their streaming state or tamper with their prototype methods. |
+
+## Methods
+
+The public methods of each behavioral interface — one table per type, keyed by its backticked name.
+
+#### `HostCodecInterface`
+
+| Method   | Returns                                | Summary                                                                                     |
+| -------- | -------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `decode` | `string \| undefined`                  | Decodes strict UTF-8 or UTF-16LE bytes without mutating shared streaming state or throwing. |
+| `encode` | `Uint8Array<ArrayBuffer> \| undefined` | Encodes well-formed text as UTF-8 bytes through the host encoder without throwing.          |
 
 ## The laws
 
@@ -457,7 +493,32 @@ measureUTF8('\u{10000}') // 4
 measureUTF8('\ud800') // undefined — ill-formed text has no UTF-8 spelling
 ```
 
+### Call the host codec directly
+
+This fence drives `HostCodec` directly across strict UTF-8 decode, strict UTF-16LE decode, and
+well-formed UTF-8 encode, including non-throwing refusals.
+
+```ts
+import { HostCodec } from '@orkestrel/codec'
+
+const codec = new HostCodec()
+codec.decode(new Uint8Array([104, 105])) // 'hi'
+codec.decode(new Uint8Array([104, 0, 105, 0]), 'utf-16le') // 'hi'
+codec.decode(new Uint8Array([0xe2, 0x82]), 'utf-8') // undefined
+codec.encode('hi') // Uint8Array [104, 105]
+codec.encode('\ud800') // undefined
+```
+
 ## Tests
+
+- [`tests/src/core/HostCodec.test.ts`](../tests/src/core/HostCodec.test.ts) — shared `TextDecoder`
+  streaming-state controls beside the `HostCodec` and barrel containment proofs: omission of mutable
+  host singletons from the barrel, freezing and member pinning on `HostCodec` and its prototype,
+  resistance to `TextDecoder`, `TextEncoder`, `Reflect.apply`, and `String.prototype.isWellFormed`
+  tampering across both short and long `encodeUTF8` paths, resizable and shared buffer copies
+  without `ArrayBuffer` `Symbol.species` reads, non-throwing refusal on malformed runtime inputs,
+  recovery after truncated UTF-8 and UTF-16LE refusals, and non-empty canonical output across all
+  four total codings.
 
 - [`tests/src/core/helpers.test.ts`](../tests/src/core/helpers.test.ts) — every law as a sweep. The
   round-trip law runs the whole octet space in one buffer, every padding residue, every single
