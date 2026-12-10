@@ -15,7 +15,9 @@ import {
 	createSkillMetadata,
 	DIST_POLICY_CONTROLS,
 	DIST_POLICY_MESSAGE,
+	inspectPolicyCeilings,
 	inspectPolicyControl,
+	inspectPolicyDirectives,
 	inspectPolicyDist,
 	inspectPolicyFilenamePaths,
 	inspectPolicyMirrorPaths,
@@ -35,6 +37,8 @@ import {
 	matchesSkillTrigger,
 	parseSkillFrontmatter,
 	POLICY_CATALOG_FILE,
+	POLICY_CEILINGS,
+	POLICY_MAX_BULLET_LENGTH,
 	POLICY_SURFACE_HOST,
 	POLICY_SURFACE_CATALOG,
 	POLICY_CONTROLS,
@@ -1140,5 +1144,290 @@ describe('policy configuration wiring', () => {
 
 	it('reports a configuration that is not a record', () => {
 		expect(inspectPolicyWiring([], [], [])).toEqual(['Oxlint configuration must be a record'])
+	})
+})
+
+describe('instruction policy ceilings and directives', () => {
+	it('accepts a clean canon workspace within every ceiling and directive rule', () => {
+		const scratch = createPolicyScratch({ prefix: 'orkestrel-policy-canon-' })
+		try {
+			expect(POLICY_MAX_BULLET_LENGTH).toBe(240)
+			expect(POLICY_CEILINGS).toEqual({
+				agents: { hard: 12_000, target: 10_500 },
+				orchestration: { hard: 12_000, target: 10_500 },
+				subpage: { hard: 8_000, target: 6_500 },
+				rule: { hard: 20_000, target: 16_000 },
+				agent: { hard: 20_000, target: 16_000 },
+				skill: { hard: 16_000, target: 12_000 },
+				reference: { hard: 128_000, target: 64_000 },
+			})
+			scratch.write('AGENTS.md', '# AGENTS.md\n\n- Keep standing directives concise.\n')
+			scratch.write('.agents/orchestration.md', '# Orchestration\n\n- Route each unit by size.\n')
+			scratch.write(
+				'.agents/orchestration/plan.md',
+				'# Plan\n\n- Update the ledger after probes.\n',
+			)
+			scratch.write(
+				'.claude/rules/sample.md',
+				[
+					'# Sample rules',
+					'',
+					'- Validate every path before reading it.',
+					'',
+					'```markdown',
+					`- ${'x'.repeat(260)}`,
+					'- Recorded 2026-01-01 in order to test fences.',
+					'```',
+					'',
+				].join('\n'),
+			)
+			scratch.write(
+				'.claude/agents/orkestrel.md',
+				[
+					'# Orkestrel',
+					'',
+					'<!-- orkestrel:catalog -->',
+					`- ${'c'.repeat(260)}`,
+					'Updated 2026-01-01 in order to regenerate.',
+					'<!-- /orkestrel:catalog -->',
+					'',
+				].join('\n'),
+			)
+			scratch.write(
+				'.agents/skills/sample/SKILL.md',
+				[
+					'---',
+					'name: sample',
+					'description: >-',
+					`  ${'d'.repeat(260)}`,
+					'---',
+					'',
+					'# Sample skill',
+					'',
+					'- Run the single scoped check after editing.',
+					'',
+				].join('\n'),
+			)
+			scratch.write(
+				'.agents/skills/sample/references/guide.md',
+				`# Ref\n\n- ${'r'.repeat(260)}\n- Measured 2026-01-01 in order to skip.\n`,
+			)
+			scratch.write(
+				'guides/sample.md',
+				`# Guide\n\n- ${'g'.repeat(260)}\n- Added 2026-01-01 in order to document.\n`,
+			)
+			scratch.write('README.md', '# Readme\n\nShipped 2026-01-01 in order to test exclusions.\n')
+			scratch.write('.agents/platforms/windows.md', '# Windows\n\nMeasured 2026-01-01.\n')
+			expect(inspectPolicyCeilings(scratch.path)).toEqual([])
+			expect(inspectPolicyDirectives(scratch.path)).toEqual([])
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('keeps vendored consumers without .agents/ clean for directives while checking AGENTS.md and orkestrel.md ceilings', () => {
+		const scratch = createPolicyScratch({ prefix: 'orkestrel-policy-vendored-' })
+		try {
+			scratch.write('AGENTS.md', '# AGENTS.md\n\nRead node_modules/@orkestrel/scaffold.\n')
+			scratch.write('.claude/agents/orkestrel.md', '# Orkestrel\n\nCatalog pointer.\n')
+			scratch.write(
+				'.claude/rules/local.md',
+				`# Local\n\n- ${'a'.repeat(POLICY_CEILINGS.rule.hard + 10)}\nMeasured 2026-01-01 in order to check isolation.\n`,
+			)
+			expect(inspectPolicyCeilings(scratch.path)).toEqual([])
+			expect(inspectPolicyDirectives(scratch.path)).toEqual([])
+
+			scratch.write('AGENTS.md', 'a'.repeat(POLICY_CEILINGS.agents.hard + 1))
+			expect(inspectPolicyCeilings(scratch.path)).toEqual([
+				expect.objectContaining({ rule: 'rules', path: 'AGENTS.md' }),
+			])
+			expect(inspectPolicyDirectives(scratch.path)).toEqual([])
+
+			scratch.write('AGENTS.md', '# AGENTS.md\n')
+			scratch.write('.claude/agents/orkestrel.md', 'b'.repeat(POLICY_CEILINGS.agent.hard + 1))
+			expect(inspectPolicyCeilings(scratch.path)).toEqual([
+				expect.objectContaining({ rule: 'rules', path: '.claude/agents/orkestrel.md' }),
+			])
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('reports each canon instruction tier that exceeds its hard byte ceiling', () => {
+		const scratch = createPolicyScratch({ prefix: 'orkestrel-policy-ceilings-' })
+		try {
+			scratch.write('.agents/orchestration.md', '# Orchestration\n')
+			scratch.write('.agents/orchestration/sub.md', 's'.repeat(POLICY_CEILINGS.subpage.hard + 1))
+			scratch.write('.claude/rules/wide.md', 'r'.repeat(POLICY_CEILINGS.rule.hard + 1))
+			scratch.write('.agents/skills/sample/SKILL.md', 'k'.repeat(POLICY_CEILINGS.skill.hard + 1))
+			scratch.write(
+				'.agents/skills/sample/references/ref.md',
+				'f'.repeat(POLICY_CEILINGS.reference.hard + 1),
+			)
+			expect(
+				inspectPolicyCeilings(scratch.path).map((violation) => ({
+					rule: violation.rule,
+					path: violation.path,
+				})),
+			).toEqual([
+				{ rule: 'rules', path: '.agents/skills/sample/SKILL.md' },
+				{ rule: 'rules', path: '.agents/orchestration/sub.md' },
+				{ rule: 'rules', path: '.claude/rules/wide.md' },
+				{ rule: 'rules', path: '.agents/skills/sample/references/ref.md' },
+			])
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('reports bullets over 240 normalized characters across continuations while ignoring tables and headings', () => {
+		const scratch = createPolicyScratch({ prefix: 'orkestrel-policy-bullets-' })
+		try {
+			scratch.write('.agents/orchestration.md', '# Orchestration\n')
+			scratch.write(
+				'.claude/rules/sample.md',
+				[
+					`# ${'h'.repeat(260)}`,
+					'',
+					`| ${'t'.repeat(260)} | ok |`,
+					'| --- | --- |',
+					'',
+					`- ${'b'.repeat(POLICY_MAX_BULLET_LENGTH)}`,
+					`- ${'w'.repeat(120)}`,
+					`  ${'z'.repeat(121)}`,
+					'',
+				].join('\n'),
+			)
+			expect(inspectPolicyDirectives(scratch.path)).toEqual([
+				{
+					rule: 'prose',
+					path: '.claude/rules/sample.md',
+					line: 7,
+					message: 'instruction bullet exceeds 240 characters (242)',
+				},
+			])
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('reports historical dates while passing literal YYYY-MM-DD tokens and platform files', () => {
+		const scratch = createPolicyScratch({ prefix: 'orkestrel-policy-dates-' })
+		try {
+			scratch.write('.agents/orchestration.md', '# Orchestration\n')
+			scratch.write('.claude/rules/writing.md', '# Writing\n\n- Format dates as YYYY-MM-DD.\n')
+			scratch.write('.agents/platforms/windows.md', '# Windows\n\nMeasured 2026-01-01.\n')
+			scratch.write('.agents/transports/codex.md', '# Codex\n\n- Measured 2026-03-03 on a host.\n')
+			scratch.write(
+				'.claude/rules/sample.md',
+				[
+					'# Sample',
+					'',
+					'- Recorded 2026-01-01 during setup.',
+					'',
+					'```text',
+					'2026-02-02',
+					'```',
+					'',
+				].join('\n'),
+			)
+			expect(inspectPolicyDirectives(scratch.path)).toEqual([
+				{
+					rule: 'prose',
+					path: '.agents/transports/codex.md',
+					line: 3,
+					message: 'instruction file carries historical date: 2026-03-03',
+				},
+				{
+					rule: 'prose',
+					path: '.claude/rules/sample.md',
+					line: 3,
+					message: 'instruction file carries historical date: 2026-01-01',
+				},
+			])
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('reports filler phrases while exempting writing.md substitutions table rows', () => {
+		const scratch = createPolicyScratch({ prefix: 'orkestrel-policy-filler-' })
+		try {
+			scratch.write('.agents/orchestration.md', '# Orchestration\n')
+			scratch.write(
+				'.claude/rules/writing.md',
+				[
+					'# Writing',
+					'',
+					'## Substitutions',
+					'',
+					'| Term | Replacement |',
+					'| --- | --- |',
+					'| `in order to` | `to` |',
+					'| keep in mind | delete |',
+					'',
+				].join('\n'),
+			)
+			scratch.write(
+				'.claude/rules/sample.md',
+				[
+					'# Sample',
+					'',
+					'- Run the check in order to confirm parity.',
+					'- Keep in mind that timers remain deterministic.',
+					'',
+				].join('\n'),
+			)
+			expect(inspectPolicyDirectives(scratch.path)).toEqual([
+				{
+					rule: 'prose',
+					path: '.claude/rules/sample.md',
+					line: 3,
+					message: 'instruction file carries filler phrase: in order to',
+				},
+				{
+					rule: 'prose',
+					path: '.claude/rules/sample.md',
+					line: 4,
+					message: 'instruction file carries filler phrase: keep in mind',
+				},
+			])
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('reports duplicate directives across distinct canon files while exempting bridge files', () => {
+		const scratch = createPolicyScratch({ prefix: 'orkestrel-policy-dupes-' })
+		try {
+			const directive =
+				'Validate every untrusted path before spawning any child process in this workspace.'
+			scratch.write('.agents/orchestration.md', '# Orchestration\n')
+			scratch.write('AGENTS.md', `# AGENTS.md\n\n- ${directive}\n`)
+			scratch.write(
+				'.claude/rules/sample.md',
+				[
+					'# Sample',
+					'',
+					'- Validate every untrusted path before spawning',
+					'  any child process in this workspace.',
+					'',
+				].join('\n'),
+			)
+			scratch.write('.claude/AGENTS.md', `# Bridge\n\n- ${directive}\n`)
+			scratch.write('.gemini/GEMINI.md', `# Bridge\n\n- ${directive}\n`)
+			scratch.write('.gemini/agents/orkestrel.md', `# Mirror\n\n- ${directive}\n`)
+			scratch.write('.claude/skills/sample/SKILL.md', `# Skill bridge\n\n- ${directive}\n`)
+			expect(inspectPolicyDirectives(scratch.path)).toEqual([
+				{
+					rule: 'prose',
+					path: 'AGENTS.md',
+					line: 3,
+					message: 'duplicate directive also appears in .claude/rules/sample.md',
+				},
+			])
+		} finally {
+			scratch.destroy()
+		}
 	})
 })

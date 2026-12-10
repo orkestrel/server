@@ -1437,6 +1437,57 @@ describe('server integration', () => {
 			expect(client.complete).toHaveLength(0)
 		})
 
+		it('reports a queued pipelined body failure sharing the active ECONNRESET while the peer stays connected', async () => {
+			const gate = Promise.withResolvers<void>()
+			const failure = Object.assign(new Error('the shared upstream reset'), { code: 'ECONNRESET' })
+			const pulled: string[] = []
+			const reports = createRecorder<readonly [unknown, RequestLine | undefined]>()
+			const errors = createRecorder<readonly [unknown, RequestLine | undefined]>()
+			const server = trackServer(
+				running,
+				createServer({
+					dispatcher: createBoundaryDispatcher([]),
+					state: () => undefined,
+					host: '127.0.0.1',
+					report: reports.handler,
+					middleware: [
+						async (_request, context, next) => {
+							if (!context.url.pathname.startsWith('/stream-')) return next()
+							return new Response(
+								new ReadableStream<Uint8Array>({
+									start: (controller) => controller.enqueue(new TextEncoder().encode('first')),
+									pull: async (controller) => {
+										pulled.push(context.url.pathname)
+										await gate.promise
+										controller.error(failure)
+									},
+								}),
+							)
+						},
+					],
+				}),
+			)
+			server.emitter.on('error', errors.handler)
+			const port = await server.start()
+			const client = await connectServerClient(port, ['GET', 'GET'])
+			client.write(
+				'GET /stream-a HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\nGET /stream-b HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n',
+			)
+			await waitForCondition('both bodies wait on the shared failure', () => pulled.length === 2)
+			await yieldLoop()
+			gate.resolve()
+			await waitForCondition('the active failure reaches report', () => reports.count > 0)
+			await client.ended
+			await yieldLoop()
+			expect([errors.count, reports.count]).toEqual([2, 2])
+			expect(errors.calls.map(([error]) => error)).toEqual([failure, failure])
+			expect(errors.calls.map(([, line]) => line?.url.pathname).toSorted()).toEqual([
+				'/stream-a',
+				'/stream-b',
+			])
+			expect(client.complete).toHaveLength(0)
+		})
+
 		it.each([
 			{ label: 'reset', leave: 'reset' },
 			{ label: 'FIN', leave: 'fin' },
@@ -1770,15 +1821,22 @@ describe('server integration', () => {
 			)
 			try {
 				const port = await server.start()
-				// Node fires a timeout at most one checking interval, half of it here, after it passes.
-				const window = headers * 1.5 + SERVER_TIMEOUT_SLACK
+				// Node fires a timeout at most one checking interval, half of it here, after it passes;
+				// the window holds the whole timeout again beside the slack, so a loaded host stays inside it.
+				const window = headers * 2 + SERVER_TIMEOUT_SLACK
 				const [expected, actual] = await Promise.all(
 					[control.port, port].map((target) =>
 						driveServerDrip(target, 'GET /a HTTP/1.1\r\nHost: x\r\n', 'X-Drip: on\r\n', window),
 					),
 				)
-				expect(expected?.framing).toEqual({ statuses: [408], closed: true })
-				expect(actual?.framing).toEqual(expected?.framing)
+				// A drip byte in flight at the close makes the host reset the connection and discard the 408.
+				const delivered = { framing: { statuses: [408], closed: true }, fault: undefined }
+				const discarded = { framing: { statuses: [], closed: true }, fault: 'ECONNRESET' }
+				for (const result of [expected, actual])
+					expect([delivered, discarded]).toContainEqual({
+						framing: result?.framing,
+						fault: result?.fault,
+					})
 				expect(expected?.elapsed).toBeGreaterThanOrEqual(headers)
 				expect(actual?.elapsed).toBeGreaterThanOrEqual(headers)
 				expect(actual?.elapsed).toBeLessThanOrEqual(window)

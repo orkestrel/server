@@ -1774,8 +1774,10 @@ name of a declared application selects that application, and every other mode th
 build starts.
 
 The factory builds into the root `showcase/` directory without emptying it, so one mode's build
-leaves every sibling page in place. It stamps the final inlined page through `stampPage` and names
-the page `showcase/<application>.html`. The manifest declares `showcase` and `build:showcase` for
+leaves every sibling page in place. It hashes inline scripts and styles into head
+Content-Security-Policy meta tags through `hashShowcasePolicy`, stamps the final inlined page
+through `stampPage`, and names the page `showcase/<application>.html`. The manifest declares
+`showcase` and `build:showcase` for
 the base mode and `showcase:<framework>` and `build:showcase:<framework>` for each extension mode,
 and a publishing workspace rebuilds every page from `prepublishOnly` after `npm run build` and
 before `npm test`, the base page only when `base` is set. The vendored `.prettierignore` lists `showcase/`, so formatting never rewrites a
@@ -1785,6 +1787,15 @@ committed page.
 the head, where `DIGEST` is what `computeStamp` returns for the page without that line: its SHA-256
 digest in lowercase hexadecimal. Stamping a stamped page returns it unchanged. `stampPage` refuses a
 page carrying a repeated or malformed stamp, and a page whose head does not close on its own line.
+
+`hashShowcasePolicy` collects deduplicated SHA-256 hashes (`'sha256-...'`) of non-empty inline
+executable `<script>` elements and inline `<style>` elements after HTML5 CRLF-to-LF normalization,
+ignoring HTML comments and script data blocks such as `application/json`. Inside `<head>`, it
+updates each `<meta http-equiv="Content-Security-Policy" content="...">` tag by adding those
+hashes to the effective directive (`script-src-elem` before `script-src` before `default-src`, and
+`style-src-elem` before `style-src` before `default-src`) after stripping stale `'sha256-...'`
+tokens, leaving directives carrying `'unsafe-inline'` or `'none'` untouched and keeping
+`default-src` unchanged by appending a derived `script-src` or `style-src` directive.
 
 The journey follows the same modes. The birth-owned `configs/app/vite.journey.config.ts` wrapper
 keeps your variant list and passes the Vite mode to the root
@@ -2317,17 +2328,22 @@ repository and raises no `guides` question. The question sits outside repair fin
 preserves a present mirror, and the `Materializer` audit raises no guide question.
 
 `catalog` rewrites one marker-bounded region in `CATALOG_AGENT_PATH` and nothing else in that file.
-The region holds a table with these columns:
+The region holds a table with these three columns, in this order:
 
-| Column                 | Content                                                                    |
-| ---------------------- | -------------------------------------------------------------------------- |
-| `Package`              | The published package name                                                 |
-| `Version`              | The registry's `dist-tags.latest`, or the cause when the lookup found none |
-| `Layer`                | The publish round the edges place the package in, as `L0`, `L1`, …         |
-| `Runtime dependencies` | Each declared runtime edge, as name and range                              |
-| `Peer dependencies`    | Each declared peer edge, as name and range                                 |
+| Column    | Content                                                                    |
+| --------- | -------------------------------------------------------------------------- |
+| `Package` | The published package name                                                 |
+| `Version` | The registry's `dist-tags.latest`, or the cause when the lookup found none |
+| `Layer`   | The publish round the edges place the package in, as `L0`, `L1`, …         |
 
-The edge-bearing columns come from the same abbreviated packument the version came from, so a
+A package whose lookup found no version carries the cause in its `Version` cell and an empty `Layer`
+cell. A package that sits in a dependency cycle also carries an empty `Layer` cell, because no round
+places it. After the table, a `### Dependencies` section lists one bullet for each package that has
+a found version and at least one declared edge. Each bullet names the package, then its runtime
+edges and its peer edges as name and range pairs, with each pipe in a range escaped. The section is
+absent when no package has an edge.
+
+The edges come from the same abbreviated packument the version came from, so a
 catalog costs one request per package and no more. `dependencies` and `peerDependencies` are read.
 `devDependencies` reaches no consumer of the published package, so it constrains nothing about
 publish order, and reading it would place packages in rounds that do not exist. A peer edge orders
@@ -2408,7 +2424,7 @@ row entering or leaving the manifest moves a test rather than passing unnoticed.
 of `STYLES_DEV_DEPENDENCIES`, is a seed as well: it carries the `^1.105.1` range the
 `@orkestrel/veneer` checkout declared on 2026-09-30, and that test names it in the seeded set.
 
-`CAPTURE_DEV_DEPENDENCIES` seeds `@orkestrel/capture` at `^0.0.16`, which exports the
+`CAPTURE_DEV_DEPENDENCIES` seeds `@orkestrel/capture` at `^0.0.20`, which exports the
 `buildCaptureWrapper` factory the seeded journey wrapper calls, only when the blueprint plans a
 journey: the `journey` axis with the base entry or an app-side browser face. `CAPTURE_UPSTREAM` withholds that
 seed from capture itself and its fleet runtime closure: `@orkestrel/console`, `@orkestrel/contract`,
@@ -2444,18 +2460,18 @@ manifest baseline. Prove the framework on the later major before lifting its hol
 
 The dependency tables select these floors:
 
-| Tool                         | Range      | Scope                                                          |
-| ---------------------------- | ---------- | -------------------------------------------------------------- |
-| TypeScript                   | `^7.0.2`   | Baseline without a Vue extension                               |
-| TypeScript                   | `^6.0.3`   | A selected `src/vue` or `app/vue` face                         |
-| Vitest                       | `^5.1.2`   | Every workspace                                                |
-| `@vitest/browser-playwright` | `^5.1.2`   | Browser tooling                                                |
-| `oxlint`                     | `^1.96.0`  | Every workspace                                                |
-| `oxfmt`                      | `^0.81.0`  | Every workspace                                                |
-| `@microsoft/api-extractor`   | `^7.60.2`  | Declaration builds; uses its bundled TypeScript 6.0.3 engine   |
-| `playwright`                 | `^1.65.1`  | Browser tooling                                                |
-| Vite                         | `^8.4.1`   | Every workspace                                                |
-| `@types/node`                | `^24.19.4` | Every workspace; generated workspaces support Node `>=22.18.0` |
+| Tool                         | Range      | Scope                                                                                                      |
+| ---------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------- |
+| TypeScript                   | `^7.0.2`   | Baseline without a Vue extension                                                                           |
+| TypeScript                   | `^6.0.3`   | A selected `src/vue` or `app/vue` face                                                                     |
+| Vitest                       | `^5.1.2`   | Every workspace                                                                                            |
+| `@vitest/browser-playwright` | `^5.1.2`   | Browser tooling                                                                                            |
+| `oxlint`                     | `1.96.0`   | Every workspace (exact hold until upstream fixes `oxlint@1.97.0`'s `TSModuleDeclaration.attributes` crash) |
+| `oxfmt`                      | `^0.81.0`  | Every workspace                                                                                            |
+| `@microsoft/api-extractor`   | `^7.60.2`  | Declaration builds; uses its bundled TypeScript 6.0.3 engine                                               |
+| `playwright`                 | `^1.65.1`  | Browser tooling                                                                                            |
+| Vite                         | `^8.4.1`   | Every workspace                                                                                            |
+| `@types/node`                | `^24.19.4` | Every workspace; generated workspaces support Node `>=22.18.0`                                             |
 
 Node 26 types admit APIs that the supported runtime lacks. Inside the declared major the verbs
 raise the floor themselves, which is what makes the caret's own width beside the point:

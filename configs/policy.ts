@@ -612,6 +612,18 @@ export const POLICY_BANNED_TERMS: readonly PolicyTerm[] = Object.freeze([
 	{ term: 'leverage', pattern: /\bleverag(?:e|es|ed|ing)\b/giu, replacement: 'use' },
 	{ term: 'via', pattern: /\bvia\b/giu, replacement: 'through, by using' },
 	{ term: 'in order to', pattern: /\bin order to\b/giu, replacement: 'to' },
+	{ term: 'keep in mind', pattern: /\bkeep in mind\b/giu, replacement: 'delete' },
+	{ term: 'remember that', pattern: /\bremember that\b/giu, replacement: 'delete' },
+	{
+		term: 'make sure to',
+		pattern: /\bmake sure to\b/giu,
+		replacement: 'delete, or write the imperative',
+	},
+	{
+		term: 'as a rule of thumb',
+		pattern: /\bas a rule of thumb\b/giu,
+		replacement: 'delete, or state the condition',
+	},
 	{ term: 'e.g.', pattern: /\be\.g\./giu, replacement: 'for example' },
 	{ term: 'i.e.', pattern: /\bi\.e\./giu, replacement: 'that is' },
 	{ term: 'etc.', pattern: /\betc\./giu, replacement: 'bound the list, or recast the sentence' },

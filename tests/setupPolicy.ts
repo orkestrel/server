@@ -4563,6 +4563,8 @@ export function inspectPolicyWorkspace(root: string): readonly PolicyViolation[]
 		...inspectPolicyProse(root),
 		...inspectPolicySurface(root),
 		...inspectPolicyContracts(root),
+		...inspectPolicyCeilings(root),
+		...inspectPolicyDirectives(root),
 	]
 }
 
@@ -8019,3 +8021,292 @@ export const POLICY_PUBLISHES: boolean = ['core', 'browser', 'server'].some((env
  * `src` installs. The resolution is the mechanism its proof is conditioned on.
  */
 export const POLICY_EXTRACTOR: string | undefined = resolvePolicyPackage('@microsoft/api-extractor')
+
+/** Names an instruction-file tier carrying a byte ceiling. */
+export type PolicyCeilingTier =
+	| 'agents'
+	| 'orchestration'
+	| 'subpage'
+	| 'rule'
+	| 'agent'
+	| 'skill'
+	| 'reference'
+
+/** Describes hard and target byte ceilings for one instruction-file tier. */
+export interface PolicyCeiling {
+	readonly hard: number
+	readonly target: number
+}
+
+/** Maps each instruction-file tier to its hard and target UTF-8 byte ceilings, frozen. */
+export const POLICY_CEILINGS: Readonly<Record<PolicyCeilingTier, PolicyCeiling>> = Object.freeze({
+	agents: Object.freeze({ hard: 12_000, target: 10_500 }),
+	orchestration: Object.freeze({ hard: 12_000, target: 10_500 }),
+	subpage: Object.freeze({ hard: 8_000, target: 6_500 }),
+	rule: Object.freeze({ hard: 20_000, target: 16_000 }),
+	agent: Object.freeze({ hard: 20_000, target: 16_000 }),
+	skill: Object.freeze({ hard: 16_000, target: 12_000 }),
+	reference: Object.freeze({ hard: 128_000, target: 64_000 }),
+})
+
+/** Holds the maximum normalized character length permitted for a single instruction-file bullet. */
+export const POLICY_MAX_BULLET_LENGTH = 240
+
+/**
+ * Inspects standing instruction files against their tiered byte ceilings.
+ *
+ * @param root - The workspace root directory to inspect.
+ * @returns One policy violation per file that exceeds its hard ceiling.
+ */
+export function inspectPolicyCeilings(root: string): readonly PolicyViolation[] {
+	const hasCanon = isPolicyFile(root, '.agents/orchestration.md')
+	const directorySpecs: ReadonlyArray<{
+		readonly directory: string
+		readonly tier: PolicyCeilingTier
+	}> = hasCanon
+		? [
+				{ directory: '.agents/orchestration', tier: 'subpage' },
+				{ directory: POLICY_RULE_ROOT, tier: 'rule' },
+				{ directory: '.claude/agents', tier: 'agent' },
+				...readSkillFamily(root).map(
+					(skill): { readonly directory: string; readonly tier: PolicyCeilingTier } => ({
+						directory: `${SKILL_FAMILY_ROOT}/${skill}/references`,
+						tier: 'reference',
+					}),
+				),
+			]
+		: []
+	const fixedCandidates: ReadonlyArray<{
+		readonly path: string
+		readonly tier: PolicyCeilingTier
+	}> = [
+		{ path: 'AGENTS.md', tier: 'agents' },
+		{ path: POLICY_CATALOG_FILE, tier: 'agent' },
+		{ path: '.agents/orchestration.md', tier: 'orchestration' },
+	]
+	const fixedTargets = fixedCandidates.filter(({ path }) =>
+		path === '.agents/orchestration.md' ? hasCanon : isPolicyFile(root, path),
+	)
+	const discovered: ReadonlyArray<{ readonly path: string; readonly tier: PolicyCeilingTier }> = [
+		...fixedTargets,
+		...(hasCanon
+			? readSkillFamily(root).flatMap(
+					(skill): ReadonlyArray<{ readonly path: string; readonly tier: PolicyCeilingTier }> => {
+						const path = `${SKILL_FAMILY_ROOT}/${skill}/SKILL.md`
+						return isPolicyFile(root, path) ? [{ path, tier: 'skill' }] : []
+					},
+				)
+			: []),
+		...directorySpecs.flatMap(({ directory, tier }) => {
+			const resolved = resolvePolicyDirectory(root, directory)
+			if (resolved === undefined) return []
+			return readdirSync(resolved, { withFileTypes: true })
+				.filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+				.map((entry) => `${directory}/${entry.name}`)
+				.sort()
+				.map((path): { readonly path: string; readonly tier: PolicyCeilingTier } => ({
+					path,
+					tier,
+				}))
+		}),
+	]
+	const targets = discovered.filter(
+		(entry, index) => discovered.findIndex((other) => other.path === entry.path) === index,
+	)
+	return targets.flatMap(({ path, tier }) => {
+		const bytes = Buffer.byteLength(readFileSync(join(root, path), 'utf8'), 'utf8')
+		const ceiling = POLICY_CEILINGS[tier]
+		return bytes > ceiling.hard
+			? [
+					createPolicyViolation(
+						'rules',
+						path,
+						`instruction file (${tier}) exceeds hard ceiling: ${String(bytes)} B > ${String(ceiling.hard)} B (target ${String(ceiling.target)} B)`,
+					),
+				]
+			: []
+	})
+}
+
+/**
+ * Inspects standing instruction files for overlong bullets, historical dates, filler phrases, and duplicate directives.
+ *
+ * @param root - The workspace root directory to inspect.
+ * @returns One policy violation per directive defect found.
+ */
+export function inspectPolicyDirectives(root: string): readonly PolicyViolation[] {
+	if (!isPolicyFile(root, '.agents/orchestration.md')) return []
+	const singleFiles = [
+		'AGENTS.md',
+		'.claude/AGENTS.md',
+		'.gemini/GEMINI.md',
+		'.agents/orchestration.md',
+	].filter((path) => isPolicyFile(root, path))
+	const directoryFiles = [
+		'.agents/orchestration',
+		'.agents/platforms',
+		'.agents/transports',
+		POLICY_RULE_ROOT,
+		'.claude/agents',
+		'.gemini/agents',
+	].flatMap((directory) => {
+		const resolved = resolvePolicyDirectory(root, directory)
+		if (resolved === undefined) return []
+		return readdirSync(resolved, { withFileTypes: true })
+			.filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+			.map((entry) => `${directory}/${entry.name}`)
+			.sort()
+	})
+	const skillFiles = readSkillFamily(root).flatMap((skill) => {
+		const path = `${SKILL_FAMILY_ROOT}/${skill}/SKILL.md`
+		return isPolicyFile(root, path) ? [path] : []
+	})
+	const paths = [...new Set([...singleFiles, ...directoryFiles, ...skillFiles])].sort()
+	const bulletPattern = /^(\s*)(?:[-*+]|\d+\.)\s+(.*)$/u
+	const fenceLinePattern = /^(?:`{3,}|~{3,})/u
+	const datePattern = /\b20\d{2}-\d{2}-\d{2}\b/gu
+	const fillerPattern =
+		/\b(?:in order to|keep in mind|remember that|make sure to|the reason is|as a rule of thumb|it is important to note)\b/giu
+	const scanned = paths.map((path) => {
+		const raw = readFileSync(join(root, path), 'utf8').replaceAll('\r\n', '\n')
+		const rawLines = raw.split('\n')
+		const withoutFrontmatter = raw.replace(/^---\n[\s\S]*?\n---(?:\n|$)/u, blankPolicyText)
+		const withoutCatalog = withoutFrontmatter.replace(
+			/<!-- orkestrel:catalog -->[\s\S]*?<!-- \/orkestrel:catalog -->/gu,
+			blankPolicyText,
+		)
+		const unfenced = withoutCatalog.replace(
+			/^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?^[ \t]*\1[^\n]*$/gmu,
+			blankPolicyText,
+		)
+		const prose = stripPolicyCode(withoutCatalog)
+		const unfencedLines = unfenced.split('\n')
+		const proseLines = prose.split('\n')
+		const bullets = unfencedLines.flatMap((line, index) => {
+			const match = bulletPattern.exec(line)
+			if (match?.[2] === undefined) return []
+			const tail = unfencedLines.slice(index + 1)
+			const stop = tail.findIndex((candidate) => {
+				const trimmed = candidate.trim()
+				return (
+					trimmed === '' ||
+					!/^\s+/u.test(candidate) ||
+					bulletPattern.test(candidate) ||
+					trimmed.startsWith('#') ||
+					trimmed.startsWith('|') ||
+					fenceLinePattern.test(trimmed)
+				)
+			})
+			const continuationCount = stop === -1 ? tail.length : stop
+			const continuations = tail.slice(0, continuationCount).map((candidate) => candidate.trim())
+			const text = [match[2], ...continuations].join(' ').replace(/\s+/gu, ' ').trim()
+			return [{ line: index + 1, startIndex: index, endIndex: index + continuationCount, text }]
+		})
+		const bulletViolations = bullets.flatMap((bullet) =>
+			bullet.text.length > POLICY_MAX_BULLET_LENGTH
+				? [
+						createPolicyViolation(
+							'prose',
+							path,
+							`instruction bullet exceeds ${String(POLICY_MAX_BULLET_LENGTH)} characters (${String(bullet.text.length)})`,
+							bullet.line,
+						),
+					]
+				: [],
+		)
+		const dateViolations = path.startsWith('.agents/platforms/')
+			? []
+			: [...prose.matchAll(datePattern)].map((match) =>
+					createPolicyViolation(
+						'prose',
+						path,
+						`instruction file carries historical date: ${match[0]}`,
+						prose.slice(0, match.index).split('\n').length,
+					),
+				)
+		const substitutionsStart =
+			path === POLICY_TERM_FILE ? rawLines.indexOf(POLICY_TERM_HEADING) : -1
+		const substitutionsNext =
+			substitutionsStart === -1
+				? -1
+				: rawLines.findIndex((line, index) => index > substitutionsStart && line.startsWith('## '))
+		const substitutionsEnd =
+			substitutionsStart === -1
+				? -1
+				: substitutionsNext === -1
+					? rawLines.length
+					: substitutionsNext
+		const fillerViolations = proseLines.flatMap((line, index) => {
+			const inSubstitutionsTable =
+				substitutionsStart !== -1 &&
+				index > substitutionsStart &&
+				index < substitutionsEnd &&
+				(rawLines[index]?.trimStart().startsWith('|') ?? false)
+			if (inSubstitutionsTable) return []
+			return [...line.matchAll(fillerPattern)].map((match) =>
+				createPolicyViolation(
+					'prose',
+					path,
+					`instruction file carries filler phrase: ${match[0].toLowerCase()}`,
+					index + 1,
+				),
+			)
+		})
+		const isBridge =
+			path === '.claude/AGENTS.md' ||
+			path === '.gemini/GEMINI.md' ||
+			path.startsWith('.gemini/agents/') ||
+			path.startsWith('.claude/skills/')
+		const consumed = new Set(
+			bullets.flatMap((bullet) =>
+				Array.from(
+					{ length: bullet.endIndex - bullet.startIndex },
+					(_, offset) => bullet.startIndex + 1 + offset,
+				),
+			),
+		)
+		const rawDirectives = isBridge
+			? []
+			: [
+					...bullets
+						.filter((bullet) => bullet.text.length >= 48)
+						.map((bullet) => ({ path, line: bullet.line, text: bullet.text })),
+					...unfencedLines.flatMap((line, index) => {
+						if (consumed.has(index) || bulletPattern.test(line)) return []
+						const text = line.trim().replace(/\s+/gu, ' ')
+						if (
+							text.length < 48 ||
+							text.startsWith('#') ||
+							text.startsWith('|') ||
+							fenceLinePattern.test(text)
+						) {
+							return []
+						}
+						return [{ path, line: index + 1, text }]
+					}),
+				]
+		const directives = rawDirectives.filter(
+			(entry, index) => rawDirectives.findIndex((other) => other.text === entry.text) === index,
+		)
+		return {
+			violations: [...bulletViolations, ...dateViolations, ...fillerViolations],
+			directives,
+		}
+	})
+	const allDirectives = scanned.flatMap((entry) => entry.directives)
+	const firstOwner = new Map(allDirectives.toReversed().map((entry) => [entry.text, entry.path]))
+	const duplicateViolations = allDirectives.flatMap((entry) => {
+		const owner = firstOwner.get(entry.text)
+		return owner === undefined || owner === entry.path
+			? []
+			: [
+					createPolicyViolation(
+						'prose',
+						entry.path,
+						`duplicate directive also appears in ${owner}`,
+						entry.line,
+					),
+				]
+	})
+	return [...scanned.flatMap((entry) => entry.violations), ...duplicateViolations]
+}

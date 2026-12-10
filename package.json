@@ -78,17 +78,17 @@
 		"@orkestrel/timeout": "^0.0.22"
 	},
 	"devDependencies": {
-		"@microsoft/api-extractor": "^7.60.2",
-		"@orkestrel/guide": "^0.0.37",
-		"@orkestrel/probe": "^0.0.35",
-		"@orkestrel/scaffold": "^0.0.158",
+		"@microsoft/api-extractor": "^7.61.0",
+		"@orkestrel/guide": "^0.0.38",
+		"@orkestrel/probe": "^0.0.36",
+		"@orkestrel/scaffold": "^0.0.162",
 		"@orkestrel/sse": "^0.0.20",
-		"@orkestrel/test": "^0.0.56",
+		"@orkestrel/test": "^0.0.57",
 		"@types/node": "^26.6.11",
 		"oxfmt": "^0.82.0",
-		"oxlint": "^1.96.0",
+		"oxlint": "1.96.0",
 		"typescript": "^7.0.2",
-		"vite": "^8.4.1",
+		"vite": "^8.4.2",
 		"vitest": "^5.1.2"
 	},
 	"engines": {

@@ -147,6 +147,336 @@ export function stampPage(html: string): string {
 	return `${text.slice(0, close.index)}\t\t<meta name="build-id" content="${computeStamp(text)}" />\n${text.slice(close.index)}`
 }
 
+export interface ShowcaseHTMLAttribute {
+	readonly name: string
+	readonly value: string
+	readonly quote: '"' | "'" | undefined
+	readonly start: number
+	readonly end: number
+}
+
+export interface ShowcaseCSPDirective {
+	readonly rawName: string
+	readonly name: string
+	readonly tokens: readonly string[]
+	readonly raw: string
+}
+
+export const SHOWCASE_JS_MIME_TYPES: ReadonlySet<string> = new Set([
+	'text/javascript',
+	'application/javascript',
+	'text/ecmascript',
+	'application/ecmascript',
+	'application/x-javascript',
+	'text/jscript',
+	'text/livescript',
+	'text/javascript1.0',
+	'text/javascript1.1',
+	'text/javascript1.2',
+	'text/javascript1.3',
+	'text/javascript1.4',
+	'text/javascript1.5',
+])
+
+export const SHOWCASE_HTML_TOKEN_PATTERN =
+	/<!--[\s\S]*?(?:-->|$)|(?<scriptOpen><script(?:>|[\s/](?:[^>"']|"[^"]*"|'[^']*')*>))(?<scriptBody>[\s\S]*?)<\/script(?:[\s/][^>]*)?>|(?<styleOpen><style(?:>|[\s/](?:[^>"']|"[^"]*"|'[^']*')*>))(?<styleBody>[\s\S]*?)<\/style(?:[\s/][^>]*)?>|(?<metaTag><meta(?:>|[\s/](?:[^>"']|"[^"]*"|'[^']*')*>))|(?<boundary><\/head(?:[\s/][^>]*)?>|<body(?:>|[\s/](?:[^>"']|"[^"]*"|'[^']*')*>))/giu
+
+/**
+ * Extracts HTML attributes with their quoted value ranges from an opening tag.
+ * @param tag - The opening HTML tag text.
+ * @param prefixLength - The character length of the opening tag prefix before its attributes.
+ * @returns The extracted attributes in source order.
+ * @example
+ * ```ts
+ * extractShowcaseAttributes('<script type="module">', '<script'.length).map((a) => a.name) // ['type']
+ * ```
+ */
+export function extractShowcaseAttributes(
+	tag: string,
+	prefixLength: number,
+): readonly ShowcaseHTMLAttribute[] {
+	const inner = tag.slice(prefixLength, -1)
+	return [
+		...inner.matchAll(
+			/([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/gu,
+		),
+	].flatMap((match) => {
+		const rawName = match[1]
+		if (rawName === undefined) return []
+		const quote: '"' | "'" | undefined =
+			match[2] !== undefined ? '"' : match[3] !== undefined ? "'" : undefined
+		const value = match[2] ?? match[3] ?? match[4] ?? ''
+		const end = prefixLength + match.index + match[0].length
+		const start = quote === undefined ? end - value.length : end - value.length - 2
+		return [{ name: rawName.toLowerCase(), value, quote, start, end }]
+	})
+}
+
+/**
+ * Checks whether an opening script tag denotes an inline executable script.
+ * @param openTag - The opening script tag text.
+ * @returns True if the script carries no `src` attribute and uses an executable or absent `type`.
+ * @example
+ * ```ts
+ * isShowcaseExecutableScript('<script type="module">') // true
+ * isShowcaseExecutableScript('<script type="application/json">') // false
+ * ```
+ */
+export function isShowcaseExecutableScript(openTag: string): boolean {
+	const attributes = extractShowcaseAttributes(openTag, '<script'.length)
+	if (attributes.some((attribute) => attribute.name === 'src')) return false
+	const typeAttribute = attributes.find((attribute) => attribute.name === 'type')
+	if (typeAttribute === undefined) return true
+	const normalized = typeAttribute.value.trim().toLowerCase()
+	if (
+		normalized === '' ||
+		normalized === 'module' ||
+		normalized === 'importmap' ||
+		normalized === 'speculationrules'
+	) {
+		return true
+	}
+	const [essence = ''] = normalized.split(';')
+	return SHOWCASE_JS_MIME_TYPES.has(essence.trim())
+}
+
+/**
+ * Computes the single-quoted CSP SHA-256 hash token for an inline script or style body.
+ * @param body - The raw inline element text.
+ * @returns The `'sha256-<base64>'` CSP source expression after HTML5 newline normalization.
+ * @example
+ * ```ts
+ * computeShowcaseHash('a\r\nb') === computeShowcaseHash('a\nb') // true
+ * ```
+ */
+export function computeShowcaseHash(body: string): string {
+	const normalized = body.replaceAll(/\r\n?/gu, '\n')
+	const digest = createHash('sha256').update(normalized, 'utf8').digest('base64')
+	return `'sha256-${digest}'`
+}
+
+/**
+ * Extracts semicolon-delimited CSP directives from a policy string in source order.
+ * @param content - The Content-Security-Policy attribute value.
+ * @returns The non-empty directives with lowercased lookup names and whitespace-split tokens.
+ * @example
+ * ```ts
+ * extractShowcaseDirectives("default-src 'self'; script-src 'self'").map((d) => d.name) // ['default-src', 'script-src']
+ * ```
+ */
+export function extractShowcaseDirectives(content: string): readonly ShowcaseCSPDirective[] {
+	return content
+		.split(';')
+		.map((part) => part.trim())
+		.filter((part) => part.length > 0)
+		.map((raw) => {
+			const [rawName = '', ...tokens] = raw.split(/\s+/u)
+			return {
+				rawName,
+				name: rawName.toLowerCase(),
+				tokens,
+				raw,
+			}
+		})
+}
+
+/**
+ * Merges current SHA-256 hashes into a directive token list unless `'unsafe-inline'` or `'none'` is set.
+ * @param tokens - The existing source expression tokens of the directive.
+ * @param hashes - The single-quoted `'sha256-...'` hashes to append.
+ * @returns The updated token list, or `undefined` when the directive stays untouched.
+ * @example
+ * ```ts
+ * mergeShowcaseTokens(["'self'", "'sha256-old'"], ["'sha256-new'"]) // ["'self'", "'sha256-new'"]
+ * ```
+ */
+export function mergeShowcaseTokens(
+	tokens: readonly string[],
+	hashes: readonly string[],
+): readonly string[] | undefined {
+	if (
+		tokens.some((token) => {
+			const lower = token.toLowerCase()
+			return lower === "'unsafe-inline'" || lower === "'none'"
+		})
+	) {
+		return undefined
+	}
+	const retained = tokens.filter(
+		(token) => token.toLowerCase() !== "'none'" && !/^'sha256-[^'\s]+'$/iu.test(token),
+	)
+	return [...retained, ...hashes]
+}
+
+/**
+ * Updates or derives the effective CSP directive for inline script or style hashes.
+ * @param directives - The parsed CSP directives of one policy meta tag.
+ * @param elemName - The element-specific directive name (`script-src-elem` or `style-src-elem`).
+ * @param srcName - The fallback directive name (`script-src` or `style-src`).
+ * @param hashes - The deduplicated inline element hashes.
+ * @returns The updated directive list, or the input list unchanged when no edit applies.
+ * @example
+ * ```ts
+ * applyShowcaseHashes(extractShowcaseDirectives("default-src 'self'"), 'script-src-elem', 'script-src', ["'sha256-a'"]).length // 2
+ * ```
+ */
+export function applyShowcaseHashes(
+	directives: readonly ShowcaseCSPDirective[],
+	elemName: string,
+	srcName: string,
+	hashes: readonly string[],
+): readonly ShowcaseCSPDirective[] {
+	if (hashes.length === 0) return directives
+	const elemIndex = directives.findIndex((directive) => directive.name === elemName)
+	const srcIndex = directives.findIndex((directive) => directive.name === srcName)
+	const defaultIndex = directives.findIndex((directive) => directive.name === 'default-src')
+	if (elemIndex >= 0 || srcIndex >= 0) {
+		const targetIndex = elemIndex >= 0 ? elemIndex : srcIndex
+		const target = directives[targetIndex]
+		if (target === undefined) return directives
+		const updatedTokens = mergeShowcaseTokens(target.tokens, hashes)
+		if (updatedTokens === undefined) return directives
+		const unchanged =
+			updatedTokens.length === target.tokens.length &&
+			updatedTokens.every((token, index) => token === target.tokens[index])
+		if (unchanged) return directives
+		return directives.map((directive, index) =>
+			index === targetIndex
+				? {
+						...directive,
+						tokens: updatedTokens,
+						raw: [directive.rawName, ...updatedTokens].join(' '),
+					}
+				: directive,
+		)
+	}
+	if (defaultIndex >= 0) {
+		const base = directives[defaultIndex]
+		if (base === undefined) return directives
+		const updatedTokens = mergeShowcaseTokens(base.tokens, hashes)
+		if (updatedTokens === undefined) return directives
+		return [
+			...directives,
+			{
+				rawName: srcName,
+				name: srcName,
+				tokens: updatedTokens,
+				raw: [srcName, ...updatedTokens].join(' '),
+			},
+		]
+	}
+	return directives
+}
+
+/**
+ * Rewrites a Content-Security-Policy string with inline script and style SHA-256 hashes.
+ * @param content - The raw Content-Security-Policy attribute value.
+ * @param scriptHashes - The deduplicated inline script `'sha256-...'` tokens.
+ * @param styleHashes - The deduplicated inline style `'sha256-...'` tokens.
+ * @returns The updated policy value, or the input unchanged when no directive changes.
+ * @example
+ * ```ts
+ * rewriteShowcasePolicy("script-src 'self'", ["'sha256-abc'"], []) // "script-src 'self' 'sha256-abc'"
+ * ```
+ */
+export function rewriteShowcasePolicy(
+	content: string,
+	scriptHashes: readonly string[],
+	styleHashes: readonly string[],
+): string {
+	const initial = extractShowcaseDirectives(content)
+	const afterScripts = applyShowcaseHashes(initial, 'script-src-elem', 'script-src', scriptHashes)
+	const afterStyles = applyShowcaseHashes(afterScripts, 'style-src-elem', 'style-src', styleHashes)
+	if (afterStyles === initial) return content
+	return afterStyles.map((directive) => directive.raw).join('; ')
+}
+
+/**
+ * Rewrites a meta tag in place when it declares a Content-Security-Policy whose directives admit hashes.
+ * @param tag - The opening meta tag text.
+ * @param scriptHashes - The deduplicated inline script `'sha256-...'` tokens.
+ * @param styleHashes - The deduplicated inline style `'sha256-...'` tokens.
+ * @returns The updated meta tag, or the input tag unchanged when no policy directive changes.
+ * @example
+ * ```ts
+ * rewriteShowcaseMeta('<meta http-equiv="Content-Security-Policy" content="script-src \'self\'">', ["'sha256-a'"], [])
+ * // '<meta http-equiv="Content-Security-Policy" content="script-src \'self\' \'sha256-a\'">'
+ * ```
+ */
+export function rewriteShowcaseMeta(
+	tag: string,
+	scriptHashes: readonly string[],
+	styleHashes: readonly string[],
+): string {
+	const attributes = extractShowcaseAttributes(tag, '<meta'.length)
+	const httpEquiv = attributes.find((attribute) => attribute.name === 'http-equiv')
+	if (
+		httpEquiv === undefined ||
+		httpEquiv.value.trim().toLowerCase() !== 'content-security-policy'
+	) {
+		return tag
+	}
+	const contentAttribute = attributes.find((attribute) => attribute.name === 'content')
+	if (contentAttribute === undefined || contentAttribute.quote === undefined) {
+		return tag
+	}
+	const updated = rewriteShowcasePolicy(contentAttribute.value, scriptHashes, styleHashes)
+	if (updated === contentAttribute.value) return tag
+	const replacement = updated.includes("'")
+		? `"${updated.replaceAll('"', '&quot;')}"`
+		: `${contentAttribute.quote}${updated}${contentAttribute.quote}`
+	return `${tag.slice(0, contentAttribute.start)}${replacement}${tag.slice(contentAttribute.end)}`
+}
+
+/**
+ * Rewrites Content-Security-Policy meta tags inside the document head with SHA-256 hashes of inline scripts and styles.
+ * @param html - The showcase HTML document text.
+ * @returns The HTML document with matching head CSP directives updated for inline scripts and styles.
+ * @example
+ * ```ts
+ * hashShowcasePolicy('<head><meta http-equiv="Content-Security-Policy" content="script-src \'self\'"></head><script>1</script>')
+ * ```
+ */
+export function hashShowcasePolicy(html: string): string {
+	const tokens = [...html.matchAll(SHOWCASE_HTML_TOKEN_PATTERN)]
+	const headLimit =
+		tokens.find((token) => token.groups?.boundary !== undefined)?.index ?? html.length
+	const scriptHashes = [
+		...new Set(
+			tokens.flatMap((token) => {
+				const openTag = token.groups?.scriptOpen
+				const body = token.groups?.scriptBody
+				if (openTag === undefined || body === undefined || body.length === 0) return []
+				return isShowcaseExecutableScript(openTag) ? [computeShowcaseHash(body)] : []
+			}),
+		),
+	]
+	const styleHashes = [
+		...new Set(
+			tokens.flatMap((token) => {
+				const body = token.groups?.styleBody
+				return body !== undefined && body.length > 0 ? [computeShowcaseHash(body)] : []
+			}),
+		),
+	]
+	if (scriptHashes.length === 0 && styleHashes.length === 0) return html
+	const edits = tokens.flatMap((token) => {
+		const metaTag = token.groups?.metaTag
+		if (metaTag === undefined || token.index >= headLimit) return []
+		const replacement = rewriteShowcaseMeta(metaTag, scriptHashes, styleHashes)
+		return replacement === metaTag
+			? []
+			: [{ start: token.index, end: token.index + metaTag.length, replacement }]
+	})
+	if (edits.length === 0) return html
+	const parts = edits.flatMap((edit, index) => {
+		const previousEnd = index === 0 ? 0 : (edits[index - 1]?.end ?? 0)
+		return [html.slice(previousEnd, edit.start), edit.replacement]
+	})
+	const tailStart = edits.at(-1)?.end ?? 0
+	return `${parts.join('')}${html.slice(tailStart)}`
+}
+
 export function fileSystemPath(pathname: string): string {
 	if (!pathname.startsWith('/@fs/')) return pathname
 	const candidate = pathname.slice('/@fs/'.length)
