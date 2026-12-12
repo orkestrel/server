@@ -2387,7 +2387,7 @@ extras pass through unchanged except for the selected showcase pair. Extras foll
 `ORKESTREL_RANGE_PATTERN`; foreign peers follow `FLOOR_RANGE_PATTERN`.
 
 A browser application with `showcase: true`, including its Vue face, selects exact
-`vite-plugin-singlefile: 2.3.3`, Vite `^8.4.1` from scaffold's manifest, and the npm override
+`vite-plugin-singlefile: 2.3.3`, Vite `^8.4.2` from scaffold's manifest, and the npm override
 `"vite-plugin-singlefile@2.3.3": { "micromatch": "npm:picomatch@2.3.2" }`. This policy applies
 after extras. Online resolution excludes this pair from ordinary foreign-major updates; other
 dependencies retain their usual resolution. Repair preserves each package's runtime or development
@@ -2424,13 +2424,15 @@ row entering or leaving the manifest moves a test rather than passing unnoticed.
 of `STYLES_DEV_DEPENDENCIES`, is a seed as well: it carries the `^1.105.1` range the
 `@orkestrel/veneer` checkout declared on 2026-09-30, and that test names it in the seeded set.
 
-`CAPTURE_DEV_DEPENDENCIES` seeds `@orkestrel/capture` at `^0.0.20`, which exports the
+`CAPTURE_DEV_DEPENDENCIES` seeds `@orkestrel/capture` at `^0.0.23`, the version the committed
+catalog lists, which exports the
 `buildCaptureWrapper` factory the seeded journey wrapper calls, only when the blueprint plans a
-journey: the `journey` axis with the base entry or an app-side browser face. `CAPTURE_UPSTREAM` withholds that
-seed from capture itself and its fleet runtime closure: `@orkestrel/console`, `@orkestrel/contract`,
-`@orkestrel/emitter`, `@orkestrel/html`, `@orkestrel/markdown`, `@orkestrel/ndjson`,
-`@orkestrel/process`, `@orkestrel/test`, which capture takes as a peer, and
-`@orkestrel/timeout`. The frozen, sorted list
+journey: the `journey` axis with the base entry or an app-side browser face. The constants proof
+holds that seed at the catalog's version beside the three application-server seeds. `CAPTURE_UPSTREAM` withholds that
+seed from capture itself and its fleet runtime closure: `@orkestrel/codec`, `@orkestrel/console`,
+`@orkestrel/contract`, `@orkestrel/emitter`, `@orkestrel/html`, `@orkestrel/image`,
+`@orkestrel/markdown`, `@orkestrel/ndjson`, `@orkestrel/process`, `@orkestrel/test`, which capture
+takes as a peer, and `@orkestrel/timeout`. The frozen, sorted list
 follows dependencies and peers from capture's installed manifests and moves with the capture
 pin. Scaffold does not install capture; planning proofs cover every listed exclusion and an
 unlisted journey workspace. The installed closure-equality proof lands when scaffold installs
@@ -2467,11 +2469,11 @@ The dependency tables select these floors:
 | Vitest                       | `^5.1.2`   | Every workspace                                                                                            |
 | `@vitest/browser-playwright` | `^5.1.2`   | Browser tooling                                                                                            |
 | `oxlint`                     | `1.96.0`   | Every workspace (exact hold until upstream fixes `oxlint@1.97.0`'s `TSModuleDeclaration.attributes` crash) |
-| `oxfmt`                      | `^0.81.0`  | Every workspace                                                                                            |
-| `@microsoft/api-extractor`   | `^7.60.2`  | Declaration builds; uses its bundled TypeScript 6.0.3 engine                                               |
+| `oxfmt`                      | `^0.82.0`  | Every workspace                                                                                            |
+| `@microsoft/api-extractor`   | `^7.61.0`  | Declaration builds; uses its bundled TypeScript 6.0.3 engine                                               |
 | `playwright`                 | `^1.65.1`  | Browser tooling                                                                                            |
-| Vite                         | `^8.4.1`   | Every workspace                                                                                            |
-| `@types/node`                | `^24.19.4` | Every workspace; generated workspaces support Node `>=22.18.0`                                             |
+| Vite                         | `^8.4.2`   | Every workspace                                                                                            |
+| `@types/node`                | `^24.19.5` | Every workspace; generated workspaces support Node `>=22.18.0`                                             |
 
 Node 26 types admit APIs that the supported runtime lacks. Inside the declared major the verbs
 raise the floor themselves, which is what makes the caret's own width beside the point:
