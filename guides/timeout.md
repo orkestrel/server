@@ -43,6 +43,15 @@ An optional parent signal clears the timeout rather than expiring it if it
 aborts before the deadline. An optional `id` labels the handle for tracing and
 defaults to a random UUID.
 
+After a deadline, `signal.reason` is a `TimeoutError` coded `'expire'` with the
+fixed message `timeout reached its deadline`, and its `context` holds the
+timeout's `id` and `ms`. Each expiry builds a fresh error, so a restarted handle
+aborts its fresh signal with a fresh reason. Narrow the reason with
+`isTimeoutError` to tell a deadline from another abort; the guard recognizes an
+error built by another copy of this package through `TIMEOUT_ERROR_BRAND`. A
+parent abort clears the timeout without aborting, so it never produces a
+`TimeoutError`.
+
 ### Factories
 
 | Name            | Kind     | Signature                                       | Summary                                                                                           |
@@ -51,22 +60,25 @@ defaults to a random UUID.
 
 ### Classes
 
-| Name      | Kind  | Signature                                           | Summary                                                                                                                                                       |
-| --------- | ----- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Timeout` | class | `new (options: TimeoutOptions) => TimeoutInterface` | Implements `TimeoutInterface` exactly, as a controllable `setTimeout` wrapper over one owned `AbortController` whose signal aborts when the deadline expires. |
+| Name           | Kind  | Signature                                                             | Summary                                                                                                                                                       |
+| -------------- | ----- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Timeout`      | class | `new (options: TimeoutOptions) => TimeoutInterface`                   | Implements `TimeoutInterface` exactly, as a controllable `setTimeout` wrapper over one owned `AbortController` whose signal aborts when the deadline expires. |
+| `TimeoutError` | class | `new (message: string, options: TimeoutErrorOptions) => TimeoutError` | Reports a deadline that elapsed — the abort reason of a timeout's own `signal`, carrying a machine-readable `code` and the timeout's `id` and `ms` readings.  |
 
 ### Constants
 
-| Name             | Kind  | Signature    | Summary                                                                               |
-| ---------------- | ----- | ------------ | ------------------------------------------------------------------------------------- |
-| `MAX_TIMEOUT_MS` | const | `2147483647` | Names the largest timeout duration the package accepts, `2_147_483_647` milliseconds. |
+| Name                  | Kind  | Signature       | Summary                                                                                      |
+| --------------------- | ----- | --------------- | -------------------------------------------------------------------------------------------- |
+| `MAX_TIMEOUT_MS`      | const | `2147483647`    | Names the largest timeout duration the package accepts, `2_147_483_647` milliseconds.        |
+| `TIMEOUT_ERROR_BRAND` | const | `unique symbol` | Holds the registry-global key used to recognize `TimeoutError` values across package copies. |
 
 ### Validators
 
-| Name                | Kind     | Signature                                  | Summary                                                                                                                                |
-| ------------------- | -------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `isTimeoutDuration` | function | `(value: unknown) => value is number`      | Determines whether a value is an integer in the inclusive range from `0` through `MAX_TIMEOUT_MS`, staying total for every input.      |
-| `isTimeoutSignal`   | function | `(value: unknown) => value is AbortSignal` | Determines whether a value is a genuine native `AbortSignal`, staying total for a structural spoof and for a hostile or revoked proxy. |
+| Name                | Kind     | Signature                                   | Summary                                                                                                                                      |
+| ------------------- | -------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `isTimeoutDuration` | function | `(value: unknown) => value is number`       | Determines whether a value is an integer in the inclusive range from `0` through `MAX_TIMEOUT_MS`, staying total for every input.            |
+| `isTimeoutSignal`   | function | `(value: unknown) => value is AbortSignal`  | Determines whether a value is a genuine native `AbortSignal`, staying total for a structural spoof and for a hostile or revoked proxy.       |
+| `isTimeoutError`    | function | `(value: unknown) => value is TimeoutError` | Checks whether an unknown value is a `TimeoutError` built by any copy of this package, so an abort reason can be read as a timeout's expiry. |
 
 ### Helpers
 
@@ -76,10 +88,13 @@ defaults to a random UUID.
 
 ### Types
 
-| Name               | Kind      | Signature                                       | Summary                                                                                   |
-| ------------------ | --------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `TimeoutOptions`   | interface | `{ id?, ms, signal? }`                          | Represents the options `createTimeout` and the `Timeout` constructor accept.              |
-| `TimeoutInterface` | interface | `{ id, ms, signal, expired, start(), clear() }` | Represents a controllable deadline exposing a native `AbortSignal` that aborts on expiry. |
+| Name                  | Kind      | Signature                                       | Summary                                                                                                   |
+| --------------------- | --------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `TimeoutOptions`      | interface | `{ id?, ms, signal? }`                          | Represents the options `createTimeout` and the `Timeout` constructor accept.                              |
+| `TimeoutInterface`    | interface | `{ id, ms, signal, expired, start(), clear() }` | Represents a controllable deadline exposing a native `AbortSignal` that aborts on expiry.                 |
+| `TimeoutCode`         | type      | `'expire'`                                      | Represents the machine-readable condition a `TimeoutError` reports: `'expire'`, the deadline elapsed.     |
+| `TimeoutErrorContext` | interface | `{ id, ms }`                                    | Represents the readings a `TimeoutError` carries: the expired timeout's trace `id` and its deadline `ms`. |
+| `TimeoutErrorOptions` | interface | `{ code, context, cause? }`                     | Represents the construction options for a `TimeoutError`.                                                 |
 
 The `id`, `ms`, `signal`, and `expired` members of `TimeoutInterface` are
 `readonly` data members (Shape cell, earlier) — its call-signature methods are
@@ -120,7 +135,8 @@ These invariants hold across `src/core` ↔ `timeout.md`:
    zero intentionally expires on the next turn. Invalid inputs throw the coded
    `ContractError` taxonomy described under Surface.
 3. **Deadline signal and derived expiry.** The exposed `signal` fires (aborts)
-   on expiry. `expired` derives from that owned signal's `aborted` state, so
+   on expiry with a fresh `TimeoutError` reason holding the timeout's `id` and
+   `ms`. `expired` derives from that owned signal's `aborted` state, so
    `expired` and `aborted` cannot drift apart.
 4. **Signal identity swaps only on a real expiry.** A cleared-but-never-fired
    timeout keeps its original `signal` (not aborted); the identity is only
@@ -183,6 +199,20 @@ function withDeadline(parent: AbortSignal, ms: number) {
 }
 ```
 
+### Trace an expiry
+
+Narrows the abort reason with `isTimeoutError` to read which timeout stopped the work and its deadline:
+
+```ts
+import { createTimeout, isTimeoutError } from '@orkestrel/timeout'
+
+const timeout = createTimeout({ id: 'request', ms: 0 })
+timeout.start()
+await new Promise((resolve) => timeout.signal.addEventListener('abort', resolve, { once: true }))
+const reason = timeout.signal.reason
+if (isTimeoutError(reason)) reason.context // { id: 'request', ms: 0 }
+```
+
 ### Reuse a handle across deadlines
 
 Clears an armed deadline before it fires, then arms the same handle again for a fresh window:
@@ -222,8 +252,20 @@ timeout.start() // re-armed; a fresh deadline window begins
   flagship fences and asserts the values their comments claim.
 - [`tests/src/core/Timeout.test.ts`](../tests/src/core/Timeout.test.ts) —
   public-constructor integration, real expiry / clear / replacement / churn
-  behavior, signal identity and derived expiry, and the intentional parent-clear
-  lifecycle.
+  behavior, signal identity and derived expiry, the `TimeoutError` expiry reason
+  for an explicit and a generated `id` and after a restart, and the intentional
+  parent-clear lifecycle.
+- [`tests/src/core/errors.test.ts`](../tests/src/core/errors.test.ts) —
+  `TimeoutError` construction, its frozen context copy, cause forwarding, and
+  brand stamp, and `isTimeoutError` recognition: a subclass, a second source
+  copy in both directions, and refusals of a plain `Error`, a plain object coded
+  `'expire'`, `undefined`, an unbranded look-alike, a native `DOMException`, a
+  transparent proxy, a self-branded plain object, recoded and reshaped genuine
+  errors, a revoked proxy, and a throwing getter.
+- [`tests/distribution.test.ts`](../tests/distribution.test.ts) — the packed
+  package installed into a scratch consumer, including `isTimeoutError`
+  recognizing errors and expiry reasons across the ESM entry, the CommonJS
+  entry, and a copied installation.
 - [`tests/src/core/helpers.test.ts`](../tests/src/core/helpers.test.ts) — fresh
   normalized copies, omitted optional keys, exactly-once property reads, hostile
   getter containment, duration boundaries, and exact structured errors.
