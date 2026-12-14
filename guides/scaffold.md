@@ -1973,15 +1973,15 @@ than a silent no-op.
 A plan selects over the following groups, and a compile that names none covers all of them. Their
 order is the order a plan lists its artifacts in.
 
-| `ArtifactGroup` | Holds                                                                                             |
-| --------------- | ------------------------------------------------------------------------------------------------- |
-| `manifest`      | `package.json`                                                                                    |
-| `configs`       | The root and per-target build configuration, and the root dotfiles                                |
-| `source`        | The selected environment barrels and entries, and each sheet face's seed                          |
-| `tests`         | The shared setup modules, the entry tests, and the policy sweep                                   |
-| `guides`        | The guide index and the vendored guide mirrors                                                    |
-| `docs`          | `README.md` beside the `AGENTS.md` pointer                                                        |
-| `orchestration` | The harness permission file, the bench scripts, the catalog agent file, and the skill pointer set |
+| `ArtifactGroup` | Holds                                                                                                   |
+| --------------- | ------------------------------------------------------------------------------------------------------- |
+| `manifest`      | `package.json`                                                                                          |
+| `configs`       | The root and per-target build configuration, and the root dotfiles                                      |
+| `source`        | The selected environment barrels and entries, and each sheet face's seed                                |
+| `tests`         | The shared setup modules, the entry tests, and the policy sweep                                         |
+| `guides`        | The guide index and the vendored guide mirrors                                                          |
+| `docs`          | `README.md` beside the `AGENTS.md` pointer                                                              |
+| `orchestration` | The harness permission file, the session-start hooks, the catalog agent file, and the skill pointer set |
 
 The plan claims paths inside the instruction canon deliberately, and each has a reason. The `docs`
 group carries the `AGENTS.md` pointer that names where each contract is read, planned at those canon
@@ -2024,7 +2024,7 @@ The unhydrated row is the one a core-only caller meets most, and reading it as a
 path is the mistake it invites. `Compiler` runs in the pure core face, which cannot read the
 vendored data root, so every host artifact it plans carries `presence`: a claim over bytes nobody
 has read is a claim no comparison could check. A `src: ['core']` plan therefore reports `presence`
-for `.claude/settings.json`, `scripts/codex.sh`, `tests/policy.test.ts`, and every other vendored
+for `.claude/settings.json`, `scripts/deps.sh`, `tests/policy.test.ts`, and every other vendored
 path, and a consumer concluding from that reading that scaffold never replaces those bytes is wrong.
 `Materializer` hydrates the plan before it audits or writes: hydration reads the vendored root and
 turns each path scaffold owns the bytes of into a content-owned artifact, leaving `presence` on the
@@ -2424,7 +2424,7 @@ row entering or leaving the manifest moves a test rather than passing unnoticed.
 of `STYLES_DEV_DEPENDENCIES`, is a seed as well: it carries the `^1.105.1` range the
 `@orkestrel/veneer` checkout declared on 2026-09-30, and that test names it in the seeded set.
 
-`CAPTURE_DEV_DEPENDENCIES` seeds `@orkestrel/capture` at `^0.0.23`, the version the committed
+`CAPTURE_DEV_DEPENDENCIES` seeds `@orkestrel/capture` at `^0.0.24`, the version the committed
 catalog lists, which exports the
 `buildCaptureWrapper` factory the seeded journey wrapper calls, only when the blueprint plans a
 journey: the `journey` axis with the base entry or an app-side browser face. The constants proof
@@ -2548,7 +2548,7 @@ lists name.
 licence, the harness permission file, the scaffold-owned `scripts` directory, the
 shared policy register, the shared policy proof, the shared policy plugin, the shared configuration
 leaf and its proof, and the byte-identical root dotfiles. The session-start hooks inside `scripts`
-split by job. The bench probe reports whether a bench CLI resolves. In a remote session one command
+split by job. In a remote session one command
 runs three hooks in order: the npm hook installs the highest npm in the major of the floor the
 workspace's `devEngines` record declares when the container's npm is older, the dependency hook
 installs the lockfile's closure, and the browser hook installs the Chromium builds the

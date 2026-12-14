@@ -46,11 +46,11 @@ so network-controlled descriptions never enter agent instruction context.
 | Package                 | Version   | Layer |
 | ----------------------- | --------- | ----- |
 | `@orkestrel/abort`      | `0.0.24`  | L1    |
-| `@orkestrel/agent`      | `0.0.59`  | L5    |
+| `@orkestrel/agent`      | `0.0.60`  | L5    |
 | `@orkestrel/brief`      | `0.0.34`  | L5    |
-| `@orkestrel/browser`    | `0.0.43`  | L5    |
+| `@orkestrel/browser`    | `0.0.44`  | L5    |
 | `@orkestrel/budget`     | `0.0.25`  | L1    |
-| `@orkestrel/capture`    | `0.0.23`  | L4    |
+| `@orkestrel/capture`    | `0.0.25`  | L4    |
 | `@orkestrel/codec`      | `0.0.19`  | L1    |
 | `@orkestrel/console`    | `0.0.28`  | L2    |
 | `@orkestrel/contract`   | `0.0.31`  | L0    |
@@ -60,9 +60,9 @@ so network-controlled descriptions never enter agent instruction context.
 | `@orkestrel/form`       | `0.0.26`  | L2    |
 | `@orkestrel/guide`      | `0.0.40`  | L3    |
 | `@orkestrel/html`       | `0.0.27`  | L1    |
-| `@orkestrel/image`      | `0.0.4`   | L2    |
+| `@orkestrel/image`      | `0.0.5`   | L2    |
 | `@orkestrel/indexeddb`  | `0.0.25`  | L1    |
-| `@orkestrel/infer`      | `0.0.13`  | L6    |
+| `@orkestrel/infer`      | `0.0.14`  | L6    |
 | `@orkestrel/intake`     | `0.0.3`   | L1    |
 | `@orkestrel/interpret`  | `0.0.42`  | L4    |
 | `@orkestrel/jsonrpc`    | `0.0.10`  | L1    |
@@ -73,8 +73,8 @@ so network-controlled descriptions never enter agent instruction context.
 | `@orkestrel/middleware` | `0.0.44`  | L4    |
 | `@orkestrel/msg`        | `0.0.29`  | L2    |
 | `@orkestrel/ndjson`     | `0.0.25`  | L1    |
-| `@orkestrel/ollama`     | `0.0.54`  | L6    |
-| `@orkestrel/pdf`        | `0.0.8`   | L5    |
+| `@orkestrel/ollama`     | `0.0.55`  | L6    |
+| `@orkestrel/pdf`        | `0.0.9`   | L5    |
 | `@orkestrel/pool`       | `0.0.28`  | L2    |
 | `@orkestrel/probe`      | `0.0.38`  | L5    |
 | `@orkestrel/process`    | `0.0.27`  | L2    |
@@ -85,22 +85,22 @@ so network-controlled descriptions never enter agent instruction context.
 | `@orkestrel/reason`     | `0.0.30`  | L2    |
 | `@orkestrel/relation`   | `0.0.35`  | L3    |
 | `@orkestrel/router`     | `0.0.30`  | L2    |
-| `@orkestrel/scaffold`   | `0.0.164` | L4    |
+| `@orkestrel/scaffold`   | `0.0.165` | L4    |
 | `@orkestrel/sea`        | `0.0.31`  | L3    |
 | `@orkestrel/server`     | `0.0.36`  | L3    |
 | `@orkestrel/sqlite`     | `0.0.25`  | L1    |
 | `@orkestrel/sse`        | `0.0.22`  | L2    |
-| `@orkestrel/study`      | `0.0.40`  | L7    |
+| `@orkestrel/study`      | `0.0.41`  | L7    |
 | `@orkestrel/table`      | `0.0.24`  | L2    |
 | `@orkestrel/template`   | `0.0.24`  | L3    |
 | `@orkestrel/terminal`   | `0.0.36`  | L3    |
-| `@orkestrel/test`       | `0.0.59`  | L3    |
+| `@orkestrel/test`       | `0.0.60`  | L3    |
 | `@orkestrel/timeout`    | `0.0.24`  | L1    |
 | `@orkestrel/tool`       | `0.0.31`  | L2    |
 | `@orkestrel/toolbox`    | `0.0.44`  | L6    |
 | `@orkestrel/train`      | `0.0.10`  | L7    |
 | `@orkestrel/websocket`  | `0.0.26`  | L2    |
-| `@orkestrel/wgsl`       | `0.0.10`  | L1    |
+| `@orkestrel/wgsl`       | `0.0.11`  | L1    |
 | `@orkestrel/worker`     | `0.0.34`  | L4    |
 | `@orkestrel/workflow`   | `0.0.38`  | L4    |
 | `@orkestrel/workspace`  | `0.0.28`  | L3    |
@@ -108,11 +108,11 @@ so network-controlled descriptions never enter agent instruction context.
 ### Dependencies
 
 - `@orkestrel/abort`: runtime `@orkestrel/contract` `^0.0.31`
-- `@orkestrel/agent`: runtime `@orkestrel/tool` `^0.0.31`, `@orkestrel/abort` `^0.0.24`, `@orkestrel/queue` `^0.0.32`, `@orkestrel/budget` `^0.0.25`, `@orkestrel/ndjson` `^0.0.25`, `@orkestrel/emitter` `^0.0.23`, `@orkestrel/timeout` `^0.0.24`, `@orkestrel/contract` `^0.0.31`, `@orkestrel/database` `^0.0.36`, `@orkestrel/workflow` `^0.0.38`, `@orkestrel/workspace` `^0.0.28`
+- `@orkestrel/agent`: runtime `@orkestrel/tool` `^0.0.31`, `@orkestrel/abort` `^0.0.24`, `@orkestrel/queue` `^0.0.32`, `@orkestrel/budget` `^0.0.25`, `@orkestrel/ndjson` `^0.0.25`, `@orkestrel/reason` `^0.0.30`, `@orkestrel/emitter` `^0.0.23`, `@orkestrel/timeout` `^0.0.24`, `@orkestrel/contract` `^0.0.31`, `@orkestrel/database` `^0.0.36`, `@orkestrel/workflow` `^0.0.38`, `@orkestrel/workspace` `^0.0.28`
 - `@orkestrel/brief`: runtime `@orkestrel/reason` `^0.0.30`, `@orkestrel/emitter` `^0.0.23`, `@orkestrel/contract` `^0.0.31`, `@orkestrel/interpret` `^0.0.42`
 - `@orkestrel/browser`: runtime `@orkestrel/mcp` `^0.0.51`, `@orkestrel/html` `^0.0.27`, `@orkestrel/pool` `^0.0.28`, `@orkestrel/tool` `^0.0.31`, `@orkestrel/codec` `^0.0.19`, `@orkestrel/router` `^0.0.30`, `@orkestrel/server` `^0.0.36`, `@orkestrel/emitter` `^0.0.23`, `@orkestrel/process` `^0.0.27`, `@orkestrel/contract` `^0.0.31`, `@orkestrel/markdown` `^0.0.30`, `@orkestrel/websocket` `^0.0.26`
 - `@orkestrel/budget`: runtime `@orkestrel/contract` `^0.0.31`
-- `@orkestrel/capture`: runtime `@orkestrel/image` `^0.0.4`, `@orkestrel/ndjson` `^0.0.25`, `@orkestrel/console` `^0.0.28`, `@orkestrel/process` `^0.0.27`, `@orkestrel/timeout` `^0.0.24`, `@orkestrel/contract` `^0.0.31`; peer `vite` `^8.3.8`, `vitest` `^5.1.0`, `playwright` `^1.65.0`, `@orkestrel/test` `^0.0.59`, `@vitest/browser-playwright` `^5.0.5`
+- `@orkestrel/capture`: runtime `@orkestrel/image` `^0.0.5`, `@orkestrel/ndjson` `^0.0.25`, `@orkestrel/console` `^0.0.28`, `@orkestrel/process` `^0.0.27`, `@orkestrel/timeout` `^0.0.24`, `@orkestrel/contract` `^0.0.31`; peer `vite` `^8.3.8`, `vitest` `^5.1.0`, `playwright` `^1.65.0`, `@orkestrel/test` `^0.0.60`, `@vitest/browser-playwright` `^5.0.5`
 - `@orkestrel/codec`: runtime `@orkestrel/contract` `^0.0.31`
 - `@orkestrel/console`: runtime `@orkestrel/emitter` `^0.0.23`, `@orkestrel/contract` `^0.0.31`
 - `@orkestrel/csv`: runtime `@orkestrel/codec` `^0.0.19`, `@orkestrel/contract` `^0.0.31`
@@ -134,8 +134,8 @@ so network-controlled descriptions never enter agent instruction context.
 - `@orkestrel/middleware`: runtime `@orkestrel/budget` `^0.0.25`, `@orkestrel/timeout` `^0.0.24`, `@orkestrel/contract` `^0.0.31`; peer `@orkestrel/router` `^0.0.30`, `@orkestrel/server` `^0.0.36`, `@orkestrel/database` `^0.0.36`
 - `@orkestrel/msg`: runtime `@orkestrel/html` `^0.0.27`, `@orkestrel/codec` `^0.0.19`, `@orkestrel/contract` `^0.0.31`
 - `@orkestrel/ndjson`: runtime `@orkestrel/contract` `^0.0.31`
-- `@orkestrel/ollama`: runtime `@orkestrel/tool` `^0.0.31`, `@orkestrel/agent` `^0.0.59`, `@orkestrel/budget` `^0.0.25`, `@orkestrel/ndjson` `^0.0.25`, `@orkestrel/emitter` `^0.0.23`, `@orkestrel/process` `^0.0.27`, `@orkestrel/contract` `^0.0.31`
-- `@orkestrel/pdf`: runtime `@orkestrel/codec` `^0.0.19`, `@orkestrel/image` `^0.0.4`, `@orkestrel/queue` `^0.0.32`, `@orkestrel/worker` `^0.0.34`, `@orkestrel/contract` `^0.0.31`
+- `@orkestrel/ollama`: runtime `@orkestrel/tool` `^0.0.31`, `@orkestrel/agent` `^0.0.60`, `@orkestrel/budget` `^0.0.25`, `@orkestrel/ndjson` `^0.0.25`, `@orkestrel/emitter` `^0.0.23`, `@orkestrel/process` `^0.0.27`, `@orkestrel/contract` `^0.0.31`
+- `@orkestrel/pdf`: runtime `@orkestrel/codec` `^0.0.19`, `@orkestrel/image` `^0.0.5`, `@orkestrel/queue` `^0.0.32`, `@orkestrel/worker` `^0.0.34`, `@orkestrel/contract` `^0.0.31`
 - `@orkestrel/pool`: runtime `@orkestrel/emitter` `^0.0.23`, `@orkestrel/contract` `^0.0.31`
 - `@orkestrel/probe`: runtime `@orkestrel/lsp` `^0.0.22`, `@orkestrel/mcp` `^0.0.51`, `@orkestrel/pool` `^0.0.28`, `@orkestrel/tool` `^0.0.31`, `@orkestrel/emitter` `^0.0.23`, `@orkestrel/process` `^0.0.27`, `@orkestrel/timeout` `^0.0.24`, `@orkestrel/contract` `^0.0.31`; peer `vitest` `^4.1.12 \|\| ^5.1.0`, `typescript` `^6.0.3 \|\| ^7.0.2`
 - `@orkestrel/process`: runtime `@orkestrel/emitter` `^0.0.23`, `@orkestrel/contract` `^0.0.31`
@@ -151,7 +151,7 @@ so network-controlled descriptions never enter agent instruction context.
 - `@orkestrel/server`: runtime `@orkestrel/abort` `^0.0.24`, `@orkestrel/codec` `^0.0.19`, `@orkestrel/router` `^0.0.30`, `@orkestrel/emitter` `^0.0.23`, `@orkestrel/timeout` `^0.0.24`, `@orkestrel/contract` `^0.0.31`
 - `@orkestrel/sqlite`: runtime `@orkestrel/contract` `^0.0.31`
 - `@orkestrel/sse`: runtime `@orkestrel/codec` `^0.0.19`, `@orkestrel/contract` `^0.0.31`
-- `@orkestrel/study`: runtime `@orkestrel/tool` `^0.0.31`, `@orkestrel/abort` `^0.0.24`, `@orkestrel/budget` `^0.0.25`, `@orkestrel/ndjson` `^0.0.25`, `@orkestrel/ollama` `^0.0.54`, `@orkestrel/console` `^0.0.28`, `@orkestrel/emitter` `^0.0.23`, `@orkestrel/process` `^0.0.27`, `@orkestrel/timeout` `^0.0.24`, `@orkestrel/contract` `^0.0.31`; peer `@orkestrel/agent` `^0.0.59`
+- `@orkestrel/study`: runtime `@orkestrel/tool` `^0.0.31`, `@orkestrel/abort` `^0.0.24`, `@orkestrel/budget` `^0.0.25`, `@orkestrel/ndjson` `^0.0.25`, `@orkestrel/ollama` `^0.0.55`, `@orkestrel/console` `^0.0.28`, `@orkestrel/emitter` `^0.0.23`, `@orkestrel/process` `^0.0.27`, `@orkestrel/timeout` `^0.0.24`, `@orkestrel/contract` `^0.0.31`; peer `@orkestrel/agent` `^0.0.60`
 - `@orkestrel/table`: runtime `@orkestrel/emitter` `^0.0.23`, `@orkestrel/contract` `^0.0.31`
 - `@orkestrel/template`: runtime `@orkestrel/html` `^0.0.27`, `@orkestrel/emitter` `^0.0.23`, `@orkestrel/contract` `^0.0.31`, `@orkestrel/markdown` `^0.0.30`
 - `@orkestrel/terminal`: runtime `@orkestrel/sse` `^0.0.22`, `@orkestrel/form` `^0.0.26`, `@orkestrel/console` `^0.0.28`, `@orkestrel/emitter` `^0.0.23`, `@orkestrel/contract` `^0.0.31`, `@orkestrel/database` `^0.0.36`

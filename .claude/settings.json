@@ -128,15 +128,11 @@
 			"Bash(node tmp/*)",
 			"Bash(node scripts/*)",
 			"Bash(node --version)",
-			"Bash(node_modules/.bin/scaffold audit)",
 			"Bash(node_modules/.bin/scaffold *)",
-			"Bash(npx scaffold audit)",
 			"Bash(npx scaffold *)",
 			"Bash(npx oxfmt *)",
 			"Bash(npx oxlint *)",
 			"Bash(npx prettier --check *)",
-			"Bash(node_modules/.bin/scaffold audit *)",
-			"Bash(npx scaffold audit *)",
 			"Bash(npx vitest run *)",
 			"Bash(npx tsc --noEmit *)",
 			"Bash(npm test)",
@@ -1029,16 +1025,6 @@
 						"type": "command",
 						"command": "if [ \"${CLAUDE_CODE_REMOTE:-}\" = \"true\" ]; then \"$CLAUDE_PROJECT_DIR\"/scripts/ollama.sh; fi",
 						"timeout": 600
-					},
-					{
-						"type": "command",
-						"command": "\"$CLAUDE_PROJECT_DIR\"/scripts/cursor.sh",
-						"timeout": 120
-					},
-					{
-						"type": "command",
-						"command": "\"$CLAUDE_PROJECT_DIR\"/scripts/codex.sh",
-						"timeout": 120
 					},
 					{
 						"type": "command",

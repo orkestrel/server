@@ -1167,7 +1167,7 @@ adds it to a run whose command line names the reporters.
 | `chooseFiles`          | function | `(context: ChooserContext, request: ChooserRequest) => Promise<void>`  | Observes a native chooser before activating its input and supplies the verified chooser's fixture bytes.                                                                                                                                      |
 | `ProgressNarrator`     | class    | `new (options?: ProgressNarratorOptions) => ProgressNarratorInterface` | Narrates live Vitest progress events to a terminal or line stream.                                                                                                                                                                            |
 | `ProgressReporter`     | class    | `new (options?: ProgressReporterOptions) => Reporter`                  | Narrates live Vitest run progress to an interactive terminal or plain line stream and optionally appends structured NDJSON run events to `options.file` or `--outputFile.progress`, teeing alongside `ORKESTREL_PROGRESS_FILE` when distinct. |
-| `createProgressPlugin` | function | `(options?: ProgressReporterOptions) => ProgressPluginInterface`       | Creates a Vitest plugin that replaces the default reporter with `ProgressReporter`, or appends it when explicit `--reporter` flags are passed beside a progress file destination.                                                             |
+| `createProgressPlugin` | function | `(options?: ProgressReporterOptions) => ProgressPluginInterface`       | Creates a Vitest plugin that replaces Vitest's default or agent-default minimal reporter with `ProgressReporter`, or appends it when explicit `--reporter` flags are passed beside a progress file destination.                               |
 
 #### Types
 
@@ -1531,9 +1531,9 @@ adopted.release()
 
 #### `ProgressPluginInterface`
 
-| Method            | Returns | Summary                                                                                                                                                                                                                                                                   |
-| ----------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `configureVitest` | `void`  | Replaces `'default'` in `vitest.config.reporters` with `ProgressReporter`, or appends it when explicit reporters run beside a progress file destination, adding nothing while `vitest.config.reporters` already holds a `ProgressReporter` from any copy of this package. |
+| Method            | Returns | Summary                                                                                                                                                                                                                                                                                                                            |
+| ----------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `configureVitest` | `void`  | Replaces `'default'` or implicit `'minimal'` in `vitest.config.reporters` with `ProgressReporter`, or appends it when explicit reporters (including `--reporter=minimal`) run beside a progress file destination, adding nothing while `vitest.config.reporters` already holds a `ProgressReporter` from any copy of this package. |
 
 #### `ProgressStreamInterface`
 
@@ -3866,10 +3866,11 @@ from its last `init` line, and `wall` tells them apart. A run killed before its 
 one `init` line and are outside what the format reads.
 
 A command line that passes `--reporter` flags replaces the reporters a configuration lists, so
-mount the progress plugin instead. Its hook replaces `'default'` in place with `ProgressReporter`
-on default runs, or preserves explicit reporters intact and appends `ProgressReporter` when
-`options.file`, `outputFile.progress`, or `ORKESTREL_PROGRESS_FILE` resolves to at least one
-progress destination (teeing alongside `ORKESTREL_PROGRESS_FILE` when distinct).
+mount the progress plugin instead. Its hook replaces `'default'` or an implicit `'minimal'` in
+place with `ProgressReporter` on default or AI-agent runs, or preserves explicit reporters intact
+(including `--reporter=minimal`) and appends `ProgressReporter` when `options.file`,
+`outputFile.progress`, or `ORKESTREL_PROGRESS_FILE` resolves to at least one progress destination
+(teeing alongside `ORKESTREL_PROGRESS_FILE` when distinct).
 
 ```ts
 import { defineConfig } from 'vitest/config'
