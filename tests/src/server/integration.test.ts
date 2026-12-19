@@ -1478,7 +1478,10 @@ describe('server integration', () => {
 			gate.resolve()
 			await waitForCondition('the active failure reaches report', () => reports.count > 0)
 			await client.ended
-			await yieldLoop()
+			await waitForCondition(
+				'the queued failure reaches report and error',
+				() => reports.count === 2 && errors.count === 2,
+			)
 			expect([errors.count, reports.count]).toEqual([2, 2])
 			expect(errors.calls.map(([error]) => error)).toEqual([failure, failure])
 			expect(errors.calls.map(([, line]) => line?.url.pathname).toSorted()).toEqual([
