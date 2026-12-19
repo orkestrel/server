@@ -352,8 +352,12 @@ export class Server<TState> implements ServerInterface<TState> {
 	// a `Timeout` instead of expiring it.
 	async #stopGracefully(): Promise<void> {
 		this.#status = 'stopping'
-		this.#emitter.emit('stop')
 		const server = this.#http
+		this.#emitter.emit('stop')
+		if (this.#status !== 'stopping') {
+			if (server !== undefined && this.#http === server) await this.#close(server, true)
+			return
+		}
 		for (const exchange of this.#requests) exchange.abort()
 		const deadline: TimeoutInterface = createTimeout({ ms: this.#drain })
 		deadline.start()
@@ -373,9 +377,11 @@ export class Server<TState> implements ServerInterface<TState> {
 		} finally {
 			deadline.clear()
 		}
-		this.#http = undefined
-		this.#port = undefined
-		this.#status = 'stopped'
+		if (this.#status === 'stopping' && this.#http === server) {
+			this.#http = undefined
+			this.#port = undefined
+			this.#status = 'stopped'
+		}
 	}
 
 	// Register the exchange's abort handle for draining first — before anything
@@ -623,9 +629,11 @@ export class Server<TState> implements ServerInterface<TState> {
 			if (listening !== undefined) await listening.catch(() => undefined)
 			if (!destroyed) {
 				await this.#close(server, true)
-				this.#http = undefined
-				this.#port = undefined
-				this.#status = 'idle'
+				if (this.#status === 'starting' && this.#http === server) {
+					this.#http = undefined
+					this.#port = undefined
+					this.#status = 'idle'
+				}
 			}
 			if (destroyed) {
 				throw new ServerError('STATUS', 'server destroyed while starting', { status: 'starting' })

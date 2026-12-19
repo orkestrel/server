@@ -1568,6 +1568,83 @@ describe('Server', () => {
 			}
 		})
 
+		it('keeps stopped status when destroy() races an already-aborted start()', async () => {
+			const server = trackServer(
+				running,
+				createServer({ dispatcher: createDispatcher<undefined>(), state: () => undefined }),
+			)
+			const controller = new AbortController()
+			controller.abort(new Error('cancel'))
+			const starting = server.start(controller.signal)
+			const destroying = server.destroy()
+			const [startResult, destroyResult] = await Promise.allSettled([starting, destroying])
+			expect(startResult.status).toBe('rejected')
+			expect(destroyResult.status).toBe('fulfilled')
+			expect(server.status).toBe('stopped')
+		})
+
+		it('skips draining and emits no drain event when a stop listener calls destroy()', async () => {
+			const drained = createRecorder<readonly [number, number]>()
+			const server = trackServer(
+				running,
+				createServer({
+					dispatcher: createDispatcher<undefined>(),
+					state: () => undefined,
+					drain: 10_000,
+				}),
+			)
+			server.emitter.on('stop', () => {
+				void server.destroy()
+			})
+			server.emitter.on('drain', drained.handler)
+			await server.start()
+			await server.stop()
+			expect(drained.count).toBe(0)
+			expect(server.status).toBe('stopped')
+			expect(server.address).toBeUndefined()
+		})
+
+		it('leaves a server restarted after destroy() listening when a superseded stop() settles', async () => {
+			const entered = Promise.withResolvers<void>()
+			const gate = Promise.withResolvers<void>()
+			const dispatcher = createDispatcher<undefined>()
+			dispatcher.add({
+				method: 'GET',
+				path: '/hold',
+				handler: async () => {
+					entered.resolve()
+					await gate.promise
+					return new Response('held')
+				},
+			})
+			dispatcher.add({
+				method: 'GET',
+				path: '/ok',
+				handler: () => new Response('ok'),
+			})
+			const server = trackServer(
+				running,
+				createServer({ dispatcher, state: () => undefined, drain: 10_000 }),
+			)
+			const port1 = await server.start()
+			const inflight = fetch(`http://127.0.0.1:${port1}/hold`).catch(() => undefined)
+			try {
+				await entered.promise
+				const stopping = server.stop()
+				await server.destroy()
+				const port2 = await server.start()
+				await stopping
+				expect(server.status).toBe('listening')
+				expect(server.address).toMatchObject({ port: port2 })
+				const reply = await fetch(`http://127.0.0.1:${port2}/ok`)
+				expect(await reply.text()).toBe('ok')
+			} finally {
+				gate.resolve()
+				await inflight
+				await server.destroy()
+			}
+		})
+
 		it('refuses a request pipelined behind a 413 body that ends after the clean close', async () => {
 			const drained = createRecorder<readonly [number, number]>()
 			const requests = createRecorder<readonly [string, string]>()
