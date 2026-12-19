@@ -363,6 +363,10 @@ export class Server<TState> implements ServerInterface<TState> {
 		deadline.start()
 		try {
 			await this.#drainPending(deadline.signal)
+			if (this.#status !== 'stopping' || this.#http !== server) {
+				if (server !== undefined && this.#http === server) await this.#close(server, true)
+				return
+			}
 			const pending = this.#requests.size
 			const upgraded = this.#upgraded.size
 			this.#emitter.emit('drain', pending, upgraded)

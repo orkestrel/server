@@ -1,6 +1,7 @@
 import type { EchoState, ServerUpgrade } from '../../setupServer.js'
 import type { IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import type { Duplex } from 'node:stream'
 import type { DispatcherInterface } from '@orkestrel/router'
 import type {
 	ConnectionStateFunction,
@@ -1641,6 +1642,51 @@ describe('Server', () => {
 			} finally {
 				gate.resolve()
 				await inflight
+				await server.destroy()
+			}
+		})
+
+		it('skips drain emission when destroy() runs as the drain wait settles', async () => {
+			const drained = createRecorder<readonly [number, number]>()
+			const upgraded = Promise.withResolvers<Duplex>()
+			const server = trackServer(
+				running,
+				createServer({
+					dispatcher: createDispatcher<undefined>(),
+					state: () => undefined,
+					drain: 10_000,
+					on: { drain: drained.handler },
+				}),
+			)
+			server.upgrade((_request, socket) => {
+				socket.write(
+					'HTTP/1.1 101 Switching Protocols\r\nUpgrade: test\r\nConnection: Upgrade\r\n\r\n',
+				)
+				upgraded.resolve(socket)
+				return true
+			})
+			const port = await server.start()
+			const client = net.createConnection({ port, host: '127.0.0.1' })
+			client.on('error', () => undefined)
+			try {
+				await once(client, 'connect')
+				client.write(
+					'GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: test\r\nConnection: Upgrade\r\n\r\n',
+				)
+				const serverSocket = await upgraded.promise
+				serverSocket.once('close', () => {
+					queueMicrotask(() => {
+						void server.destroy()
+					})
+				})
+				const stopping = server.stop()
+				serverSocket.destroy()
+				await stopping
+				await server.destroy()
+				expect(drained.count).toBe(0)
+				expect(server.status).toBe('stopped')
+			} finally {
+				client.destroy()
 				await server.destroy()
 			}
 		})
