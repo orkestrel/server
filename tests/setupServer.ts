@@ -4,7 +4,13 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes, syncBuiltinESMExports } from 'node:module'
 import type { Duplex } from 'node:stream'
 import type { LoopbackInterface } from '@orkestrel/test/server'
-import type { MatrixCase, MatrixSubject, RecorderInterface, StateScenario } from '@orkestrel/test'
+import type {
+	MatrixCase,
+	MatrixSubject,
+	RecorderInterface,
+	StateScenario,
+	TLACase,
+} from '@orkestrel/test'
 import type { RandomFunction } from '@orkestrel/contract'
 import type { DispatcherInterface } from '@orkestrel/router'
 import type {
@@ -29,6 +35,7 @@ import crypto from 'node:crypto'
 import diagnostics from 'node:diagnostics_channel'
 import http from 'node:http'
 import net from 'node:net'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { queryObjects } from 'node:v8'
 import {
@@ -4425,3 +4432,78 @@ export function buildStreamLifecycleScenarios(): ReadonlyArray<
 		},
 	}))
 }
+
+/** Locates the directory holding tracked TLA-ts concurrency specifications. */
+export const TLA_FIXTURES_DIRECTORY = join(WORKSPACE_ROOT, 'tests', 'fixtures', 'tla')
+
+/** Lists the bounded TLA-ts specifications and planted negative controls for `Server` and `Stream`. */
+export const TLA_CASES: readonly TLACase[] = Object.freeze([
+	Object.freeze({
+		name: 'serverLifecycleTeardown',
+		subjects: Object.freeze(['src/server/Server.ts']),
+		deadlock: false,
+		invariants: Object.freeze([
+			'destroyedNeverRevertsToIdle',
+			'noDrainStartedAfterDestroy',
+			'noDrainEmitAfterDestroy',
+			'staleStopNeverClobbersRestart',
+			'listeningHasActiveHttp',
+		]),
+		states: 2048,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'destroyedNeverRevertsToIdle',
+				from: "\tif (state.status === 'starting' && state.httpGen === state.listenCatchGen) {\n\t\tstate.resetAtStatus = state.status\n\t\tstate.httpGen = 0\n\t\tstate.status = 'idle'\n\t}",
+				to: "\tstate.resetAtStatus = state.status\n\tstate.httpGen = 0\n\tstate.status = 'idle'",
+			}),
+			Object.freeze({
+				target: 'noDrainStartedAfterDestroy',
+				from: "export function stopAfterEmit(): void {\n\tif (state.stopPhase !== 'emitStop') return\n\tif (state.status !== 'stopping' || state.httpGen !== state.stopGen) {\n\t\tstate.stopGen = 0\n\t\tstate.stopPhase = 'none'\n\t\treturn\n\t}\n\tstate.drainStartAtStatus = state.status\n\tstate.stopPhase = 'draining'\n}",
+				to: "export function stopAfterEmit(): void {\n\tif (state.stopPhase !== 'emitStop') return\n\tstate.drainStartAtStatus = state.status\n\tstate.stopPhase = 'draining'\n}",
+			}),
+			Object.freeze({
+				target: 'noDrainEmitAfterDestroy',
+				from: "export function stopFinishDrain(): void {\n\tif (state.stopPhase !== 'draining') return\n\tif (state.status !== 'stopping' || state.httpGen !== state.stopGen) {\n\t\tstate.stopGen = 0\n\t\tstate.stopPhase = 'none'\n\t\treturn\n\t}\n\tstate.drainEmitAtStatus = state.status\n\tstate.stopPhase = 'closing'\n}",
+				to: "export function stopFinishDrain(): void {\n\tif (state.stopPhase !== 'draining') return\n\tstate.drainEmitAtStatus = state.status\n\tstate.stopPhase = 'closing'\n}",
+			}),
+			Object.freeze({
+				target: 'staleStopNeverClobbersRestart',
+				from: "export function stopFinishClose(): void {\n\tif (state.stopPhase !== 'closing') return\n\tif (state.status === 'stopping' && state.httpGen === state.stopGen) {\n\t\tstate.closeClearedStatus = state.status\n\t\tstate.httpGen = 0\n\t\tstate.status = 'stopped'\n\t}",
+				to: "export function stopFinishClose(): void {\n\tif (state.stopPhase !== 'closing') return\n\t{\n\t\tstate.closeClearedStatus = state.status\n\t\tstate.httpGen = 0\n\t\tstate.status = 'stopped'\n\t}",
+			}),
+			Object.freeze({
+				target: 'listeningHasActiveHttp',
+				from: "export function listenSucceed(): void {\n\tif (state.status !== 'starting' || state.listenCatchGen === state.gen) return\n\tstate.status = 'listening'\n}",
+				to: "export function listenSucceed(): void {\n\tif (state.status !== 'starting' || state.listenCatchGen === state.gen) return\n\tstate.httpGen = 0\n\tstate.status = 'listening'\n}",
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'streamBackpressureClose',
+		subjects: Object.freeze(['src/server/Stream.ts']),
+		deadlock: false,
+		invariants: Object.freeze([
+			'noWriteEnqueuedAfterClose',
+			'drainSettledWhenClosed',
+			'noDoubleCloseController',
+		]),
+		states: 512,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'noWriteEnqueuedAfterClose',
+				from: 'export function writeEvent(): void {\n\tif (state.closed || !state.attached) return',
+				to: 'export function writeEvent(): void {\n\tif (!state.attached) return',
+			}),
+			Object.freeze({
+				target: 'drainSettledWhenClosed',
+				from: '\tif (state.attached) {\n\t\tstate.controllerClosedCount = state.controllerClosedCount + 1\n\t}\n\tstate.drainParked = false',
+				to: '\tif (state.attached) {\n\t\tstate.controllerClosedCount = state.controllerClosedCount + 1\n\t}',
+			}),
+			Object.freeze({
+				target: 'noDoubleCloseController',
+				from: 'export function producerEnd(): void {\n\tif (state.closed) return',
+				to: 'export function producerEnd(): void {',
+			}),
+		]),
+	}),
+])

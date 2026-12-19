@@ -53,7 +53,7 @@
 		"format": "oxfmt --config .oxfmtrc.json --write .",
 		"format:check": "oxfmt --config .oxfmtrc.json --check .",
 		"lint:check": "oxlint --config .oxlintrc.json --deny-warnings .",
-		"test": "npm run test:src && npm run test:policy && npm run test:config && npm run test:setup && npm run test:guides",
+		"test": "npm run test:src && npm run test:policy && npm run test:config && npm run test:setup && npm run test:guides && npm run test:tree",
 		"test:src": "vitest run --config vite.config.ts --no-cache --project src:server",
 		"test:src:server": "vitest run --config vite.config.ts --no-cache --project src:server",
 		"test:policy": "vitest run --config vite.config.ts --no-cache --project policy",
@@ -67,7 +67,8 @@
 		"test:probe": "vitest run --config vite.config.ts --no-cache --reporter=verbose --project probe",
 		"test:bench": "vitest bench --config vite.config.ts --no-cache --project \"probe (bench)\" --mode benchmark",
 		"prepack": "npm run build",
-		"test:setup": "vitest run --config vite.config.ts --no-cache --project setup"
+		"test:setup": "vitest run --config vite.config.ts --no-cache --project setup",
+		"test:tree": "vitest run --config vite.config.ts --no-cache --project tree"
 	},
 	"dependencies": {
 		"@orkestrel/abort": "^0.0.24",
@@ -83,10 +84,11 @@
 		"@orkestrel/probe": "^0.0.38",
 		"@orkestrel/scaffold": "^0.0.165",
 		"@orkestrel/sse": "^0.0.22",
-		"@orkestrel/test": "^0.0.60",
+		"@orkestrel/test": "^0.0.62",
 		"@types/node": "^26.6.12",
 		"oxfmt": "^0.82.0",
 		"oxlint": "1.96.0",
+		"tla": "0.0.22",
 		"typescript": "^7.0.2",
 		"vite": "^8.4.2",
 		"vitest": "^5.1.2"

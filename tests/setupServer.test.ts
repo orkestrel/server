@@ -6,7 +6,7 @@ import crypto, { createHmac } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
 import http from 'node:http'
 import net from 'node:net'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createRecorder, readProperty, requireValue, waitForCondition } from '@orkestrel/test'
@@ -28,6 +28,8 @@ import {
 	BOUNDARY_HIDDEN,
 	BOUNDARY_REFUSED_REQUEST,
 	buildBoundaryResponse,
+	TLA_CASES,
+	TLA_FIXTURES_DIRECTORY,
 	buildControlOptions,
 	buildMalformedSignatures,
 	buildMalformedTokens,
@@ -1016,6 +1018,9 @@ describe('setupServer', () => {
 			expect(readStreamLifecycleState(streamContext)).toBe('closed')
 			expect((await buildStreamLifecycleCases()).length).toBeGreaterThan(0)
 			expect(buildStreamLifecycleScenarios().length).toBeGreaterThan(0)
+			expect(existsSync(TLA_FIXTURES_DIRECTORY)).toBe(true)
+			expect(TLA_CASES).toHaveLength(2)
+			expect(TLA_CASES.every((entry) => entry.controls.length > 0)).toBe(true)
 		})
 	})
 })
