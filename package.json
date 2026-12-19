@@ -84,7 +84,7 @@
 		"@orkestrel/probe": "^0.0.38",
 		"@orkestrel/scaffold": "^0.0.172",
 		"@orkestrel/sse": "^0.0.22",
-		"@orkestrel/test": "^0.0.62",
+		"@orkestrel/test": "^0.0.63",
 		"@types/node": "^26.6.12",
 		"oxfmt": "^0.83.0",
 		"oxlint": "1.96.0",
